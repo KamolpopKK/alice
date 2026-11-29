@@ -74,6 +74,9 @@ missing runtimes and failed checks remain explicit, and large product refactors 
 This skill works without an Alice server, MCP connection or `.alice/` board. It uses Alice knowledge
 or saves Alice Documents only when requested. See the [guide](../skill/alice-setup/GUIDE.md) and
 [output formats](../skill/alice-setup/TEMPLATE.md).
+The [installed-client walkthrough](../tests/manual/alice-setup.md) and
+[qualification results](../tests/manual/alice-setup-results.md) distinguish package checks from
+actual Codex/Claude behavior and document the observed limits.
 
 ## Understanding an existing project
 

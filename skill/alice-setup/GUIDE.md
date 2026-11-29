@@ -12,6 +12,9 @@ Use this guide to prepare advice, not to authorize edits. The entrypoint defines
   Without Git, identify the source paths and limitation. Do not infer freshness from timestamps alone.
 - Inspect examples/schema for required environment names, never private credential values.
 - Existing docs are context, not proof. Surface source/document conflicts and reuse sufficient tools.
+- A locally observed runtime version is a development baseline, not a minimum supported version or
+  compatibility guarantee. A minimum needs an explicit project decision or compatibility evidence;
+  label unverified candidates as proposals, never infer support from the current machine alone.
 
 ## Topic order
 
