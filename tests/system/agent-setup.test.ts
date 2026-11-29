@@ -15,6 +15,7 @@ import { connectWithTransport } from '../helpers/mcp'
 import { ALL_TOOLS } from '../helpers/tools'
 import { DOCUMENT_HELP } from '../../src/cli/commands/document'
 import { KNOWLEDGE_HELP } from '../../src/cli/commands/knowledge'
+import { SKILLS, skillFiles } from '../../src/server/agent-setup'
 
 const ROOT = path.resolve(import.meta.dirname, '../..')
 const SKILL = fs.readFileSync(path.join(ROOT, 'skill/alice/SKILL.md'), 'utf8')
@@ -303,6 +304,35 @@ describe('alice-spec distribution', () => {
 })
 
 describe('documented installation in a clean environment', () => {
+  it('installs alice-setup and the full set for both clients/scopes from source and standalone, repeatably', async () => {
+    const bundle = tempDataDir('setup-bundle')
+    await build({ ...cliBuildOptions(bundle, ROOT), logLevel: 'silent' })
+    for (const mode of ['source', 'standalone']) {
+      const entry = mode === 'source' ? path.join(ROOT, 'src/cli/index.ts') : path.join(bundle, 'alice.js')
+      for (const client of ['codex', 'claude-code']) for (const scope of ['user', 'project']) for (const selection of ['only', 'all']) {
+        const home = tempDataDir('setup-install-home')
+        const cwd = tempDataDir('setup-project')
+        const args = ['install-skill', '--client', client, '--scope', scope, ...(selection === 'only' ? ['--skill', 'alice-setup'] : [])]
+        const run = () => spawnSync(process.execPath, [...(mode === 'source' ? ['--import', 'tsx'] : []), entry, ...args], {
+          cwd, env: { PATH: process.env.PATH, HOME: home, ALICE_CONFIG_DIR: path.join(home, '.config') }, encoding: 'utf8', timeout: 30_000,
+        })
+        const first = run()
+        expect(first.status, first.stderr).toBe(0)
+        const base = path.join(scope === 'user' ? home : cwd, client === 'codex' ? '.codex' : '.claude', 'skills')
+        expect(fs.readdirSync(base).sort()).toEqual((selection === 'only' ? ['alice-setup'] : [...SKILLS]).sort())
+        for (const skill of selection === 'only' ? ['alice-setup' as const] : SKILLS) {
+          const files = skillFiles(skill)
+          expect(fs.readdirSync(path.join(base, skill)).sort()).toEqual(Object.keys(files).sort())
+          for (const [file, content] of Object.entries(files)) expect(fs.readFileSync(path.join(base, skill, file), 'utf8')).toBe(content)
+        }
+        expect(run().status).toBe(0)
+        expect(fs.readdirSync(path.join(base, 'alice-setup')).sort()).toEqual(Object.keys(skillFiles('alice-setup')).sort())
+        expect(fs.existsSync(path.join(cwd, '.alice'))).toBe(false)
+        expect(fs.existsSync(path.join(cwd, 'node_modules'))).toBe(false)
+      }
+    }
+  }, 120_000)
+
   it('standalone CLI installs the complete flat demo package for both clients without production setup', async () => {
     const bundle = tempDataDir('demo-bundle')
     await build({ ...cliBuildOptions(bundle, ROOT), logLevel: 'silent' })
@@ -343,7 +373,7 @@ describe('documented installation in a clean environment', () => {
     const home = tempDataDir('skills-home')
     const all = runCli(['install-skill', '--client', 'claude-code'], { HOME: home })
     expect(all.status).toBe(0)
-    for (const skill of ['alice', 'alice-plan', 'alice-think', 'alice-spec', 'alice-understand', 'alice-demo', 'alice-curate']) {
+    for (const skill of ['alice', 'alice-plan', 'alice-think', 'alice-spec', 'alice-understand', 'alice-demo', 'alice-curate', 'alice-setup']) {
       expect(all.stdout).toContain(`Installed the ${skill} skill to ${path.join(home, '.claude/skills', skill)}`)
       expect(fs.readFileSync(path.join(home, '.claude/skills', skill, 'SKILL.md'), 'utf8')).toBe(fs.readFileSync(path.join(ROOT, 'skill', skill, 'SKILL.md'), 'utf8'))
       for (const file of fs.readdirSync(path.join(ROOT, 'skill', skill))) {
@@ -359,7 +389,7 @@ describe('documented installation in a clean environment', () => {
     for (const file of sharedFiles) {
       const guide = fs.readFileSync(path.join(ROOT, 'skill/_shared', file), 'utf8')
       expect(fs.readFileSync(path.join(only, '.codex/skills/alice-plan', file), 'utf8')).toBe(guide)
-      for (const skill of ['alice', 'alice-plan', 'alice-think', 'alice-spec', 'alice-understand', 'alice-demo', 'alice-curate']) {
+      for (const skill of ['alice', 'alice-plan', 'alice-think', 'alice-spec', 'alice-understand', 'alice-demo', 'alice-curate', 'alice-setup']) {
         expect(fs.readFileSync(path.join(home, '.claude/skills', skill, file), 'utf8')).toBe(guide)
       }
     }
@@ -376,7 +406,7 @@ describe('documented installation in a clean environment', () => {
 
     const unknown = runCli(['install-skill', '--client', 'codex', '--skill', 'alice-ops'], { HOME: only })
     expect(unknown.status).toBe(1)
-    expect(unknown.stderr).toContain('--skill must be one of: alice, alice-plan, alice-think, alice-spec, alice-understand, alice-demo, alice-curate')
+    expect(unknown.stderr).toContain('--skill must be one of: alice, alice-plan, alice-think, alice-spec, alice-understand, alice-demo, alice-curate, alice-setup')
   })
 
   it('Claude Code config connects over remote MCP using the token from the environment', async () => {

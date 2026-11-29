@@ -199,7 +199,7 @@ alice mcp-config --client claude-code         # defaults to the active profile's
 ```
 
 `--skill` accepts `alice`, `alice-think`, `alice-spec`, `alice-plan`, `alice-understand`,
-`alice-demo` or `alice-curate`; omit it to install all seven.
+`alice-demo`, `alice-curate` or `alice-setup`; omit it to install all eight.
 Each installation includes the skill's supporting files, including templates where present and the
 shared project-files/output-format guides. Use `--scope project` for `.claude/skills/` or
 `.codex/skills/` in the repository instead of your home folder.

@@ -35,7 +35,7 @@ The adapter refuses to start against a server that speaks a different MCP contra
 contract it needs. The `install-skill` and `mcp-config` helpers are part of the `alice` CLI. They also
 work from the standalone `alice.js`, which has every skill embedded.
 
-Alice ships seven skills, and `install-skill` installs all of them unless you pass `--skill` with one
+Alice ships eight skills, and `install-skill` installs all of them unless you pass `--skill` with one
 name:
 
 | Skill | Use it to |
@@ -46,6 +46,7 @@ name:
 | `alice-plan` | Break agreed requirements and a sufficient technical approach into reviewed tasks, dependencies and verification steps. |
 | `alice-understand` | Understand an existing system, connect business flows to code/services, and maintain reusable knowledge with a separate Mermaid System graph. |
 | `alice-demo` | Create capture, HTML or mixed demo videos from a user-reviewed storyboard, with optional narration and subtitles. See [the demo guide](alice-demo.md). |
+| `alice-setup` | Prepare any project for verifiable agent work, agree setup topic by topic and apply only the final approved changes. No Alice board is required. |
 | `alice-curate` | Inspect a knowledge library on request, report evidence-based findings in chat and apply only the changes you approve. See [the curation guide](alice-curate.md). |
 
 Every skill talks to you about tasks and documents by their titles, adding the project or parent task
@@ -55,6 +56,24 @@ next to the title; tool calls, saved references and requirement ids such as `REQ
 Choose the skill for the work at hand; this is not a mandatory sequence. Think and spec
 finish by recommending the next skill, with the reason and input document ids/paths. They do not
 invoke it automatically. Plan also recommends think or spec when its input is not ready.
+
+## Preparing a project for agent work
+
+Use `$alice-setup` in Codex or `/alice-setup` in Claude Code to prepare a new or existing project.
+Install it alone with `alice install-skill --client codex --skill alice-setup` (or `claude-code`).
+The skill inspects existing tools, then discusses one topic at a time: prepare/run, code boundaries,
+static checks, tests, runtime verification, CI/merge checks and agent guidance. It recommends keeping
+adequate tools and explains gaps; TypeScript/JavaScript has prepared examples and other stacks use
+the general guide. It is not the installer for Alice itself.
+
+Topic answers settle the approach, not write permission. After the discussion it shows the full guide
+and file/tool/command inventory in chat. Choose no changes, guide only, selected changes or all listed
+changes. Nothing is saved before that approval. Approved runtime setup includes an asserted real flow;
+missing runtimes and failed checks remain explicit, and large product refactors are separate work.
+
+This skill works without an Alice server, MCP connection or `.alice/` board. It uses Alice knowledge
+or saves Alice Documents only when requested. See the [guide](../skill/alice-setup/GUIDE.md) and
+[output formats](../skill/alice-setup/TEMPLATE.md).
 
 ## Understanding an existing project
 
@@ -131,7 +150,7 @@ The recommended setup (the one the Agents page uses) runs the stdio adapter, whi
 from a file every time it connects:
 
 ```bash
-alice install-skill --client claude-code            # ~/.claude/skills/{alice,alice-plan,alice-think,alice-spec,alice-understand,alice-demo,alice-curate} (use --scope project for ./.claude)
+alice install-skill --client claude-code            # ~/.claude/skills/{alice,alice-plan,alice-think,alice-spec,alice-understand,alice-demo,alice-curate,alice-setup} (use --scope project for ./.claude)
 mkdir -p ~/.config/alice && (umask 077; printf 'Paste the Alice agent token: '; read -rs t; printf %s "$t" > ~/.config/alice/token; echo)
 claude mcp add --scope user -e ALICE_URL=https://alice.example.com -e ALICE_TOKEN_FILE=$HOME/.config/alice/token --transport stdio alice -- alice-mcp-stdio
 claude mcp get alice                                # Status: ✔ Connected
@@ -153,7 +172,7 @@ needs a restart.
 ## Codex
 
 ```bash
-alice install-skill --client codex                  # ~/.codex/skills/{alice,alice-plan,alice-think,alice-spec,alice-understand,alice-demo,alice-curate}
+alice install-skill --client codex                  # ~/.codex/skills/{alice,alice-plan,alice-think,alice-spec,alice-understand,alice-demo,alice-curate,alice-setup}
 mkdir -p ~/.config/alice && (umask 077 && printf %s "$ALICE_TOKEN" > ~/.config/alice/token)
 alice mcp-config --client codex --url https://alice.example.com >> ~/.codex/config.toml
 ```
@@ -438,7 +457,7 @@ alice integration unassign codex --workspace personal --yes
 ```
 
 Enabling an agent does three things:
-1. It installs the `alice`, `alice-plan`, `alice-think`, `alice-spec`, `alice-understand`, `alice-demo` and `alice-curate` skills and their supporting files for that client.
+1. It installs the `alice`, `alice-plan`, `alice-think`, `alice-spec`, `alice-understand`, `alice-demo`, `alice-curate` and `alice-setup` skills and their supporting files for that client.
 2. It gives the agent its own identity in every Local workspace. Workspaces created later get it when
    they first open.
 3. It stores the agent's credential in the OS credential store.
@@ -457,7 +476,7 @@ The Remote setup on the **Agents** page (MCP, the stdio adapter and downloads) i
 
 The Local setup prompt carries setup through verification. It finds `alice` on PATH or at
 `~/.local/bin/alice`, uses available app-control tools to install the command if needed, enables only
-the selected client, checks all seven skills and supporting files, and selects a Local workspace before
+the selected client, checks all eight skills and supporting files, and selects a Local workspace before
 reading ready tasks. With several Local workspaces it asks which to use. It does not claim tasks.
 
 The agent requests the filesystem, network, Local daemon or app-control access an action needs through
