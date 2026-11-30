@@ -1,3 +1,15 @@
+# Alice 0.2.12 — Guided project setup and lint checks
+
+- **`alice-setup`.** Prepare a project for coding agents with an inspection, topic-by-topic setup
+  discussion and confirmed changes. CLI and Local integrations install all eight skills for Codex
+  and Claude Code, including the setup guides and templates.
+- **Consistent verification.** Shared `AGENTS.md` guidance is imported by `CLAUDE.md`; ESLint 10 runs
+  before typecheck in CI. Development uses Node 24, while the runtime keeps its Node >=22 requirement.
+- **Reliable Pad menus.** Outside close, reopening and Escape focus return use current callbacks and
+  have browser regression coverage.
+- All eight skills advance to 0.2.12 so Local integrations refresh their content. No schema, Client API
+  or MCP contract change. Update Desktop/CLI and restart your agent session.
+
 # Alice 0.2.11 — Visual review for alice-demo
 
 - **Review the look before production.** `alice-demo` offers illustrated visual directions for a story,
