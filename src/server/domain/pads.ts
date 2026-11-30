@@ -32,7 +32,7 @@ import { requireActiveActor, type Actor } from './actors'
 import { findProjectRow } from './projects'
 import { compileQuery } from './search'
 import { actorCols, actorRefFrom, decodeCursor, encodeCursor } from './sql'
-import { MAX_KEY_LENGTH, evenKeys, keyBetween, keysBetween } from './order-keys'
+import { MAX_KEY_LENGTH, evenKeys, keysBetween } from './order-keys'
 
 // ---------- Rows and mapping ----------
 
@@ -285,7 +285,12 @@ export function placeKeys(db: DB, padId: string, parentId: string | null, afterI
 // ---------- Content ----------
 
 // ตัวควบคุมที่ไม่ใช่ขึ้นบรรทัด/แท็บ ถูกตัดทิ้ง; Heading เป็นบรรทัดเดียว
-const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g
+function stripControls(text: string): string {
+  return Array.from(text).filter((char) => {
+    const code = char.charCodeAt(0)
+    return (code > 31 && code !== 127) || code === 9 || code === 10 || code === 13
+  }).join('')
+}
 
 export function normalizeContent(db: DB, workspaceId: string, type: PadBlockType, segments: PadSegment[] | undefined): PadSegment[] {
   if (type === 'task') return []
@@ -298,7 +303,7 @@ export function normalizeContent(db: DB, workspaceId: string, type: PadBlockType
       out.push({ type: 'mention', taskId: s.taskId })
       continue
     }
-    let text = s.text.replace(/\r\n?/g, '\n').replace(CONTROL, '')
+    let text = stripControls(s.text.replace(/\r\n?/g, '\n'))
     if (type === 'heading') text = text.replace(/[\n\t]+/g, ' ')
     if (!text) continue
     length += text.length

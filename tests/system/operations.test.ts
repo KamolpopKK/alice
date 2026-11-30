@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import fs from 'node:fs'
 import path from 'node:path'
 import Database from 'better-sqlite3'
@@ -13,12 +15,12 @@ let backupDir: string
 let snapshotAtBackup: unknown
 let agentId: string
 
-async function all(client: HttpClient, url: string): Promise<any[]> {
-  const items: any[] = []
+async function all<T>(client: HttpClient, url: string): Promise<T[]> {
+  const items: T[] = []
   let cursor: string | null = null
   do {
     const sep = url.includes('?') ? '&' : '?'
-    const res: any = await client.get(`${url}${sep}limit=200${cursor ? `&cursor=${cursor}` : ''}`)
+    const res: import('../helpers/client').ApiResponse<Contract.Page<T>> = await client.get<Contract.Page<T>>(`${url}${sep}limit=200${cursor ? `&cursor=${cursor}` : ''}`)
     items.push(...res.body.items)
     cursor = res.body.nextCursor
   } while (cursor)
@@ -27,25 +29,25 @@ async function all(client: HttpClient, url: string): Promise<any[]> {
 
 /** Everything externally visible through the public API. */
 async function snapshot(client: HttpClient) {
-  const tasks = await all(client, '/api/tasks?archived=all&sort=created')
-  const documents = await all(client, '/api/documents?archived=all')
+  const tasks = await all<Contract.Task>(client, '/api/tasks?archived=all&sort=created')
+  const documents = await all<Contract.DocumentSummary>(client, '/api/documents?archived=all')
   return {
-    actors: (await client.get('/api/actors')).body.items,
-    agents: (await client.get('/api/agents')).body.items.map((a: any) => ({ ...a, tokens: a.tokens.map((t: any) => ({ ...t, lastUsedAt: null })) })),
-    projects: (await client.get('/api/projects?archived=all')).body.items,
+    actors: (await client.get<{ items: Contract.PublicActor[] }>('/api/actors')).body.items,
+    agents: (await client.get<{ items: ClientContract.AgentRow[] }>('/api/agents')).body.items.map((a) => ({ ...a, tokens: a.tokens.map((t) => ({ ...t, lastUsedAt: null })) })),
+    projects: (await client.get<{ items: Contract.Project[] }>('/api/projects?archived=all')).body.items,
     tasks,
-    comments: await Promise.all(tasks.map((t) => all(client, `/api/tasks/${t.id}/comments`))),
-    relations: await Promise.all(tasks.map(async (t) => (await client.get(`/api/tasks/${t.id}/relations`)).body)),
-    documents: await Promise.all(documents.map(async (d) => (await client.get(`/api/documents/${d.id}`)).body.document)),
-    revisions: await Promise.all(documents.map((d) => all(client, `/api/documents/${d.id}/revisions`))),
-    documentRelations: await Promise.all(documents.map((d) => all(client, `/api/documents/${d.id}/relations?direction=outgoing`))),
-    activity: await all(client, '/api/activity'),
+    comments: await Promise.all(tasks.map((t) => all<Contract.Comment>(client, `/api/tasks/${t.id}/comments`))),
+    relations: await Promise.all(tasks.map(async (t) => (await client.get<Contract.TaskRelations>(`/api/tasks/${t.id}/relations`)).body)),
+    documents: await Promise.all(documents.map(async (d) => (await client.get<{ document: Contract.DocumentDetail }>(`/api/documents/${d.id}`)).body.document)),
+    revisions: await Promise.all(documents.map((d) => all<Contract.DocumentRevision>(client, `/api/documents/${d.id}/revisions`))),
+    documentRelations: await Promise.all(documents.map((d) => all<Contract.DocumentRelation>(client, `/api/documents/${d.id}/relations?direction=outgoing`))),
+    activity: await all<Contract.ActivityEvent>(client, '/api/activity'),
   }
 }
 
 async function login(url: string) {
   const client = new HttpClient(url)
-  await client.post('/api/auth/login', { username: OWNER.username, password: OWNER.password })
+  await client.post<ClientContract.SignedIn>('/api/auth/login', { username: OWNER.username, password: OWNER.password })
   return client
 }
 
@@ -56,13 +58,13 @@ beforeAll(async () => {
   const agent = await createAgent(owner, 'Ops Agent')
   agentId = agent.id
   const mcp = await connectMcp(app.url, agent.token)
-  const project = (await owner.post('/api/projects', { name: 'Ops project', labels: ['ops'] })).body.project
-  const t1 = (await owner.post('/api/tasks', { title: 'Backup me', projectId: project.id, status: 'ready', labels: ['x'] })).body.task
-  const t2 = (await owner.post('/api/tasks', { title: 'Child', parentId: t1.id })).body.task
-  await owner.post(`/api/tasks/${t2.id}/blockers`, { blockerId: t1.id })
-  await mcp.ok('claim_task', { id: t1.id })
-  await mcp.ok('add_comment', { taskId: t1.id, body: 'ความคืบหน้า: 50%' })
-  const doc = (await owner.post('/api/documents', {
+  const project = (await owner.post<ClientContract.ProjectResult>('/api/projects', { name: 'Ops project', labels: ['ops'] })).body.project
+  const t1 = (await owner.post<ClientContract.TaskResult>('/api/tasks', { title: 'Backup me', projectId: project.id, status: 'ready', labels: ['x'] })).body.task
+  const t2 = (await owner.post<ClientContract.TaskResult>('/api/tasks', { title: 'Child', parentId: t1.id })).body.task
+  await owner.post<ClientContract.TaskResult>(`/api/tasks/${t2.id}/blockers`, { blockerId: t1.id })
+  await mcp.ok<ClientContract.TaskResult>('claim_task', { id: t1.id })
+  await mcp.ok<ClientContract.CommentResult>('add_comment', { taskId: t1.id, body: 'ความคืบหน้า: 50%' })
+  const doc = (await owner.post<ClientContract.DocumentResult>('/api/documents', {
     title: 'Runbook',
     body: 'v1',
     tags: ['operations', 'recovery'],
@@ -70,13 +72,13 @@ beforeAll(async () => {
     status: 'draft',
     ownerId: agent.id,
   })).body.document
-  await owner.patch(`/api/documents/${doc.id}`, { body: 'v2' })
-  await owner.post(`/api/documents/${doc.id}/review`, { expectedRevision: 2, markCurrent: true })
-  await owner.post(`/api/documents/${doc.id}/links`, { taskId: t1.id })
-  await owner.post(`/api/documents/${doc.id}/links`, { projectId: project.id })
-  const dup = (await owner.post('/api/documents', { title: 'Runbook', sourceUrl: 'https://example.com/runbook' })).body.document
-  await owner.post(`/api/documents/${doc.id}/relations`, { targetId: dup.id, type: 'references' })
-  await owner.post(`/api/documents/${dup.id}/archive`)
+  await owner.patch<ClientContract.DocumentResult>(`/api/documents/${doc.id}`, { body: 'v2' })
+  await owner.post<ClientContract.DocumentResult>(`/api/documents/${doc.id}/review`, { expectedRevision: 2, markCurrent: true })
+  await owner.post<ClientContract.LinkResult>(`/api/documents/${doc.id}/links`, { taskId: t1.id })
+  await owner.post<ClientContract.LinkResult>(`/api/documents/${doc.id}/links`, { projectId: project.id })
+  const dup = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Runbook', sourceUrl: 'https://example.com/runbook' })).body.document
+  await owner.post<ClientContract.DocumentRelationResult>(`/api/documents/${doc.id}/relations`, { targetId: dup.id, type: 'references' })
+  await owner.post<ClientContract.DocumentResult>(`/api/documents/${dup.id}/archive`)
   await mcp.close()
 
   snapshotAtBackup = await snapshot(owner)
@@ -84,7 +86,7 @@ beforeAll(async () => {
   const res = runCli(['backup', '--out', backupDir], { ALICE_DATA_DIR: app.dataDir })
   expect(res.status, res.stderr).toBe(0)
   // เปลี่ยนข้อมูลหลัง backup — ต้องไม่อยู่ใน restore
-  await owner.post('/api/tasks', { title: 'After backup' })
+  await owner.post<ClientContract.TaskResult>('/api/tasks', { title: 'After backup' })
 })
 afterAll(async () => app?.stop())
 
@@ -111,8 +113,8 @@ describe('backup and restore', () => {
       const client = await login(restored.url)
       const after = await snapshot(client)
       expect(after).toEqual(snapshotAtBackup)
-      expect((await client.get('/api/search?q=backup')).body.items.map((r: any) => r.title)).toEqual(['Backup me'])
-      expect((await client.get('/api/search?q=restore%20drill')).body.items[0]).toMatchObject({ title: 'Runbook', match: { field: 'keyword', value: 'restore drill' } })
+      expect((await client.get<Contract.Page<Contract.SearchResult>>('/api/search?q=backup')).body.items.map((r) => r.title)).toEqual(['Backup me'])
+      expect((await client.get<Contract.Page<Contract.SearchResult>>('/api/search?q=restore%20drill')).body.items[0]).toMatchObject({ title: 'Runbook', match: { field: 'keyword', value: 'restore drill' } })
     } finally {
       await restored.stop()
     }
@@ -168,14 +170,19 @@ describe('portable export', () => {
     const out = path.join(tempDataDir('export'), 'e')
     const res = runCli(['export', '--out', out], { ALICE_DATA_DIR: app.dataDir })
     expect(res.status, res.stderr).toBe(0)
-    const data = JSON.parse(fs.readFileSync(path.join(out, 'workspace.json'), 'utf8'))
+    const data = JSON.parse(fs.readFileSync(path.join(out, 'workspace.json'), 'utf8')) as Record<string, unknown> & {
+      tasks: Array<Pick<Contract.Task, 'id' | 'title' | 'parentId'> & { markdown: string }>
+      documents: Array<Pick<Contract.DocumentSummary, 'id' | 'title' | 'status'> & { body?: string; markdown: string }>
+    }
     expect(data).toMatchObject({ format: 'alice-export', formatVersion: 3 })
     for (const key of ['actors', 'projects', 'tasks', 'taskBlockers', 'comments', 'documents', 'documentRevisions', 'taskDocuments', 'projectDocuments', 'documentTags', 'documentKeywords', 'documentRelations', 'activity']) {
-      expect(Array.isArray(data[key]), key).toBe(true)
-      expect(data[key].length, key).toBeGreaterThan(0)
+      const collection = data[key]
+      expect(Array.isArray(collection), key).toBe(true)
+      if (!Array.isArray(collection)) throw new Error(`Missing export collection ${key}`)
+      expect(collection.length, key).toBeGreaterThan(0)
     }
-    expect(data.tasks.find((t: any) => t.title === 'Child').parentId).toBeTruthy()
-    const exportedRunbook = data.documents.find((document: any) => document.body === undefined && document.status === 'current')
+    expect(data.tasks.find((t) => t.title === 'Child')!.parentId).toBeTruthy()
+    const exportedRunbook = data.documents.find((document) => document.body === undefined && document.status === 'current')
     expect(exportedRunbook).toMatchObject({
       title: 'Runbook',
       status: 'current',
@@ -187,7 +194,7 @@ describe('portable export', () => {
       reviewedAt: expect.any(String),
     })
     expect(data.documentRelations).toEqual([
-      expect.objectContaining({ sourceDocumentId: exportedRunbook.id, targetDocumentId: expect.any(String), type: 'references', createdBy: expect.any(String) }),
+      expect.objectContaining({ sourceDocumentId: exportedRunbook!.id, targetDocumentId: expect.any(String), type: 'references', createdBy: expect.any(String) }),
     ])
     const raw = fs.readFileSync(path.join(out, 'workspace.json'), 'utf8')
     expect(raw).not.toMatch(/scrypt\$|password|token_hash|alice_at_/)
@@ -195,12 +202,12 @@ describe('portable export', () => {
     const docs = fs.readdirSync(path.join(out, 'documents'))
     expect(docs.filter((f) => f.startsWith('runbook--'))).toHaveLength(2)
     // อ่านไฟล์ของเอกสารที่ตรวจข้างบนตาม path ใน workspace.json: ห้ามเลือกจากเนื้อหา เพราะ id สุ่มอาจมีคำที่ค้นหาปนอยู่
-    const runbook = fs.readFileSync(path.join(out, exportedRunbook.markdown), 'utf8')
-    expect(runbook).toMatch(new RegExp(`^---\\nid: "${exportedRunbook.id}"`))
+    const runbook = fs.readFileSync(path.join(out, exportedRunbook!.markdown), 'utf8')
+    expect(runbook).toMatch(new RegExp(`^---\\nid: "${exportedRunbook!.id}"`))
     expect(runbook).toContain('status: "current"')
     expect(runbook).toContain('searchKeywords: ["restore drill","service recovery"]')
     expect(runbook).toContain('relations: [{')
-    const taskMd = fs.readFileSync(path.join(out, data.tasks.find((t: any) => t.title === 'Backup me').markdown), 'utf8')
+    const taskMd = fs.readFileSync(path.join(out, data.tasks.find((t) => t.title === 'Backup me')!.markdown), 'utf8')
     expect(taskMd).toContain('# Backup me')
     expect(taskMd).toContain('ความคืบหน้า: 50%')
     expect(taskMd).toContain('Ops Agent (agent)')
@@ -210,17 +217,17 @@ describe('portable export', () => {
 
 describe('maintenance purge', () => {
   it('dry-runs exact effects, requires confirmation, and never purges the system project', async () => {
-    const project = (await owner.post('/api/projects', { name: 'Doomed project' })).body.project
-    const task = (await owner.post('/api/tasks', { title: 'Doomed task', projectId: project.id })).body.task
-    await owner.post(`/api/tasks/${task.id}/comments`, { body: 'zeppelin comment' })
-    await owner.post(`/api/tasks/${task.id}/archive`)
-    await owner.post(`/api/projects/${project.id}/archive`)
-    const keepProject = (await owner.post('/api/projects', { name: 'Archived but busy' })).body.project
-    await owner.post('/api/tasks', { title: 'Still here', projectId: keepProject.id })
-    await owner.post(`/api/projects/${keepProject.id}/archive`)
-    const doc = (await owner.post('/api/documents', { title: 'Churned', body: 'r1' })).body.document
-    await owner.patch(`/api/documents/${doc.id}`, { body: 'r2' })
-    await owner.patch(`/api/documents/${doc.id}`, { body: 'r3' })
+    const project = (await owner.post<ClientContract.ProjectResult>('/api/projects', { name: 'Doomed project' })).body.project
+    const task = (await owner.post<ClientContract.TaskResult>('/api/tasks', { title: 'Doomed task', projectId: project.id })).body.task
+    await owner.post<ClientContract.CommentResult>(`/api/tasks/${task.id}/comments`, { body: 'zeppelin comment' })
+    await owner.post<ClientContract.TaskResult>(`/api/tasks/${task.id}/archive`)
+    await owner.post<ClientContract.ProjectResult>(`/api/projects/${project.id}/archive`)
+    const keepProject = (await owner.post<ClientContract.ProjectResult>('/api/projects', { name: 'Archived but busy' })).body.project
+    await owner.post<ClientContract.TaskResult>('/api/tasks', { title: 'Still here', projectId: keepProject.id })
+    await owner.post<ClientContract.ProjectResult>(`/api/projects/${keepProject.id}/archive`)
+    const doc = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Churned', body: 'r1' })).body.document
+    await owner.patch<ClientContract.DocumentResult>(`/api/documents/${doc.id}`, { body: 'r2' })
+    await owner.patch<ClientContract.DocumentResult>(`/api/documents/${doc.id}`, { body: 'r3' })
     await new Promise((r) => setTimeout(r, 20))
     const cutoff = new Date().toISOString()
 
@@ -231,23 +238,23 @@ describe('maintenance purge', () => {
     expect(dry.stdout).toMatch(/document revisions \(superseded\): \d+/)
     expect(dry.stdout).toContain('archived documents (with all revisions and links): 1')
     const code = /--confirm ([0-9a-f]{12})/.exec(dry.stdout)![1]
-    expect((await owner.get(`/api/tasks/${task.id}`)).status).toBe(200)
+    expect((await owner.get<{ task: Contract.Task }>(`/api/tasks/${task.id}`)).status).toBe(200)
 
     expect(runCli(['purge', '--before', cutoff, '--archived', '--revisions', '--execute'], { ALICE_DATA_DIR: app.dataDir }).stderr).toContain('--confirm')
     expect(runCli(['purge', '--before', cutoff, '--archived', '--revisions', '--execute', '--confirm', '000000000000'], { ALICE_DATA_DIR: app.dataDir }).stderr).toContain('does not match')
 
     const exec = runCli(['purge', '--before', cutoff, '--archived', '--revisions', '--execute', '--confirm', code], { ALICE_DATA_DIR: app.dataDir })
     expect(exec.status, exec.stderr).toBe(0)
-    expect((await owner.get(`/api/tasks/${task.id}`)).status).toBe(404)
-    expect((await owner.get(`/api/projects/${project.id}`)).status).toBe(404)
-    expect((await owner.get(`/api/projects/${keepProject.id}`)).status).toBe(200)
-    expect((await owner.get('/api/search?q=zeppelin&archived=all')).body.items).toHaveLength(0)
-    const revisions = (await owner.get(`/api/documents/${doc.id}/revisions`)).body.items
-    expect(revisions.map((r: any) => r.number)).toEqual([3])
-    expect((await owner.get(`/api/documents/${doc.id}`)).body.document.body).toBe('r3')
-    const projects = (await owner.get('/api/projects?archived=all')).body.items
-    expect(projects.filter((p: any) => p.isSystem)).toHaveLength(1)
-    const latest = (await owner.get('/api/activity?limit=1')).body.items[0]
+    expect((await owner.get<{ task: Contract.Task }>(`/api/tasks/${task.id}`)).status).toBe(404)
+    expect((await owner.get<{ project: Contract.Project }>(`/api/projects/${project.id}`)).status).toBe(404)
+    expect((await owner.get<{ project: Contract.Project }>(`/api/projects/${keepProject.id}`)).status).toBe(200)
+    expect((await owner.get<Contract.Page<Contract.SearchResult>>('/api/search?q=zeppelin&archived=all')).body.items).toHaveLength(0)
+    const revisions = (await owner.get<Contract.Page<Contract.DocumentRevision>>(`/api/documents/${doc.id}/revisions`)).body.items
+    expect(revisions.map((r) => r.number)).toEqual([3])
+    expect((await owner.get<{ document: Contract.DocumentDetail }>(`/api/documents/${doc.id}`)).body.document.body).toBe('r3')
+    const projects = (await owner.get<{ items: Contract.Project[] }>('/api/projects?archived=all')).body.items
+    expect(projects.filter((p) => p.isSystem)).toHaveLength(1)
+    const latest = (await owner.get<Contract.Page<Contract.ActivityEvent>>('/api/activity?limit=1')).body.items[0]
     expect(latest).toMatchObject({ verb: 'maintenance.purged', actor: { displayName: 'Olivia Owner' } })
 
     expect(runCli(['purge', '--before', '2999-01-01', '--archived'], { ALICE_DATA_DIR: app.dataDir }).stderr).toContain('future')

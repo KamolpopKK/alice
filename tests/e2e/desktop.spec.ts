@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import http from 'node:http'
 import { FakeNativeCore } from './desktop-bridge'
 import { expect, test, accountButton } from './fixtures'
@@ -23,7 +25,7 @@ test.describe('Alice Desktop UI (production build in a native-bridge harness)', 
     await page.getByRole('button', { name: 'Sign in with browser' }).click()
     await expect(page.getByLabel('Sign-in code')).toHaveText(/^[A-Z]{4}-[A-Z]{4}$/)
     expect(native.opened.at(-1)).toContain('/device?code=')
-    const approved = await owner.post('/client/v1/device/approve', { userCode: native.pendingUserCode })
+    const approved = await owner.post<{ session: Contract.ClientSessionInfo }>('/client/v1/device/approve', { userCode: native.pendingUserCode })
     expect(approved.status).toBe(200)
 
     await expect(accountButton(page)).toBeVisible()
@@ -31,7 +33,7 @@ test.describe('Alice Desktop UI (production build in a native-bridge harness)', 
     await page.getByLabel('Title').fill('Made in Desktop')
     await page.getByRole('button', { name: 'Create task' }).click()
     await expect(page.getByRole('heading', { name: 'Made in Desktop' })).toBeVisible()
-    const tasks = (await owner.get('/client/v1/tasks?q=Desktop')).body.items
+    const tasks = (await owner.get<Contract.Page<Contract.Task>>('/client/v1/tasks?q=Desktop')).body.items
     expect(tasks[0].createdBy).toMatchObject({ kind: 'human', displayName: 'Olivia Owner' })
 
     // credential อยู่ใน native layer เท่านั้น: ไม่มีใน storage, cookie หรือ DOM ของ WebView
@@ -73,14 +75,14 @@ test('incompatible and unreachable servers block the UI with an explanation', as
 
 test('external links open through the native opener and revocation returns to sign-in', async ({ app, owner, page }) => {
   const native = await FakeNativeCore.attach(page)
-  const doc = (await owner.post('/client/v1/documents', { title: 'Spec link', sourceUrl: 'https://example.com/spec', body: 'See [the spec](https://example.com/spec).' })).body.document
+  const doc = (await owner.post<ClientContract.DocumentResult>('/client/v1/documents', { title: 'Spec link', sourceUrl: 'https://example.com/spec', body: 'See [the spec](https://example.com/spec).' })).body.document
   await page.goto(app.url)
   await page.getByLabel('Profile name').fill('work')
   await page.getByLabel('Server URL').fill(app.url)
   await page.getByRole('button', { name: 'Add server' }).click()
   await page.getByRole('button', { name: 'Sign in with browser' }).click()
   await expect(page.getByLabel('Sign-in code')).toBeVisible()
-  await owner.post('/client/v1/device/approve', { userCode: native.pendingUserCode })
+  await owner.post<{ session: Contract.ClientSessionInfo }>('/client/v1/device/approve', { userCode: native.pendingUserCode })
   await expect(accountButton(page)).toBeVisible()
 
   await page.goto(`${app.url}/documents/${doc.id}`)
@@ -89,7 +91,7 @@ test('external links open through the native opener and revocation returns to si
   expect(new URL(page.url()).pathname).toBe(`/documents/${doc.id}`)
 
   const session = native.profiles[0].session!.id
-  await owner.post(`/client/v1/client-sessions/${session}/revoke`)
+  await owner.post<{ session: Contract.ClientSessionInfo }>(`/client/v1/client-sessions/${session}/revoke`)
   await page.goto(`${app.url}/list`)
   await expect(page.getByRole('heading', { name: 'Sign in to work' })).toBeVisible()
 })
@@ -102,7 +104,7 @@ async function signedInDesktop(app: { url: string }, owner: import('../helpers/c
   await page.getByRole('button', { name: 'Add server' }).click()
   await page.getByRole('button', { name: 'Sign in with browser' }).click()
   await expect(page.getByLabel('Sign-in code')).toBeVisible()
-  await owner.post('/client/v1/device/approve', { userCode: native.pendingUserCode })
+  await owner.post<{ session: Contract.ClientSessionInfo }>('/client/v1/device/approve', { userCode: native.pendingUserCode })
   await expect(accountButton(page)).toBeVisible()
   return native
 }
@@ -133,24 +135,24 @@ test('Desktop runs the human workflow and sees agent and other-client changes li
   // agent ทำงานผ่าน MCP → Desktop เห็นเองโดยไม่ reload
   const agent = await createAgent(owner, 'Live Bot')
   const mcp = await connectMcp(app.url, agent.token)
-  await mcp.ok('claim_task', { id: taskId })
-  await mcp.ok('add_comment', { taskId, body: 'Agent on it' })
+  await mcp.ok<ClientContract.TaskResult>('claim_task', { id: taskId })
+  await mcp.ok<ClientContract.CommentResult>('add_comment', { taskId, body: 'Agent on it' })
   await expect(page.getByText('Agent on it')).toBeVisible()
   await expect(page.getByLabel('Status')).toHaveValue('in_progress')
-  await mcp.ok('complete_task', { id: taskId, summary: 'Done by the agent' })
+  await mcp.ok<ClientContract.CompletionResult>('complete_task', { id: taskId, summary: 'Done by the agent' })
   await expect(page.getByText('Done by the agent')).toBeVisible()
   await mcp.close()
 
   // การแก้จาก client อื่น (เว็บ/CLI ใช้ Client API เดียวกัน) ก็มาถึงเช่นกัน
-  await owner.patch(`/client/v1/tasks/${taskId}`, { title: 'Renamed elsewhere' })
+  await owner.patch<ClientContract.TaskResult>(`/client/v1/tasks/${taskId}`, { title: 'Renamed elsewhere' })
   await expect(page.getByRole('heading', { name: 'Renamed elsewhere' })).toBeVisible()
-  const activity = (await owner.get(`/client/v1/tasks/${taskId}/activity`)).body.items
-  expect(activity.find((e: { verb: string }) => e.verb === 'task.created').actor.displayName).toBe('Olivia Owner')
+  const activity = (await owner.get<Contract.Page<Contract.ActivityEvent>>(`/client/v1/tasks/${taskId}/activity`)).body.items
+  expect(activity.find((e: { verb: string }) => e.verb === 'task.created')!.actor!.displayName).toBe('Olivia Owner')
 })
 
 test('a disconnected Desktop labels stale state, refuses writes without queueing and keeps drafts', async ({ app, owner, page }) => {
   const native = await signedInDesktop(app, owner, page)
-  const task = (await owner.post('/client/v1/tasks', { title: 'Offline draft target' })).body.task
+  const task = (await owner.post<ClientContract.TaskResult>('/client/v1/tasks', { title: 'Offline draft target' })).body.task
   await page.goto(`${app.url}/tasks/${task.id}`)
   await expect(page.getByRole('heading', { name: 'Offline draft target' })).toBeVisible()
 
@@ -160,20 +162,20 @@ test('a disconnected Desktop labels stale state, refuses writes without queueing
   await page.getByRole('button', { name: 'Comment' }).click()
   await expect(page.getByText('nothing was saved')).toBeVisible()
   await expect(page.getByLabel('Add a comment')).toHaveValue('Typed while offline')
-  expect((await owner.get(`/client/v1/tasks/${task.id}/comments`)).body.items).toHaveLength(0)
+  expect((await owner.get<Contract.Page<Contract.Comment>>(`/client/v1/tasks/${task.id}/comments`)).body.items).toHaveLength(0)
 
   native.goOnline()
   await expect(page.getByText('Disconnected from the server.')).toBeHidden()
   await page.getByRole('button', { name: 'Comment' }).click()
   await expect(page.getByText('Typed while offline')).toBeVisible()
   // ส่งครั้งเดียว ไม่มีของค้างที่ถูกส่งซ้ำ
-  await expect.poll(async () => (await owner.get(`/client/v1/tasks/${task.id}/comments`)).body.items.length).toBe(1)
+  await expect.poll(async () => (await owner.get<Contract.Page<Contract.Comment>>(`/client/v1/tasks/${task.id}/comments`)).body.items.length).toBe(1)
 })
 
 test('deep links open the named profile and resource, warm and cold, and never substitute a profile', async ({ app, owner, page }) => {
   const native = await signedInDesktop(app, owner, page)
-  const task = (await owner.post('/client/v1/tasks', { title: 'Linked from the terminal' })).body.task
-  const doc = (await owner.post('/client/v1/documents', { title: 'Linked doc', body: 'x' })).body.document
+  const task = (await owner.post<ClientContract.TaskResult>('/client/v1/tasks', { title: 'Linked from the terminal' })).body.task
+  const doc = (await owner.post<ClientContract.DocumentResult>('/client/v1/documents', { title: 'Linked doc', body: 'x' })).body.document
 
   // warm: แอปเปิดอยู่แล้ว
   expect(await native.deliverDeepLink(`alice://open/task/${task.id}?profile=work`)).toBe('accepted')
@@ -197,7 +199,7 @@ test('deep links open the named profile and resource, warm and cold, and never s
 
 test('a link for a signed-out profile switches profile and signs in before showing the resource', async ({ app, owner, page }) => {
   const native = await signedInDesktop(app, owner, page)
-  const task = (await owner.post('/client/v1/tasks', { title: 'Needs the second profile' })).body.task
+  const task = (await owner.post<ClientContract.TaskResult>('/client/v1/tasks', { title: 'Needs the second profile' })).body.task
   native.profiles.push({ name: 'second', server: app.url, insecure: true, createdAt: '', session: null })
 
   expect(await native.deliverDeepLink(`alice://open/task/${task.id}?profile=second`)).toBe('accepted')
@@ -205,7 +207,7 @@ test('a link for a signed-out profile switches profile and signs in before showi
   await expect(page.getByRole('heading', { name: 'Needs the second profile' })).toBeHidden()
   await page.getByRole('button', { name: 'Sign in with browser' }).click()
   await expect(page.getByLabel('Sign-in code')).toBeVisible()
-  await owner.post('/client/v1/device/approve', { userCode: native.pendingUserCode })
+  await owner.post<{ session: Contract.ClientSessionInfo }>('/client/v1/device/approve', { userCode: native.pendingUserCode })
   await expect(page.getByRole('heading', { name: 'Needs the second profile' })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Server profile' })).toContainText('second')
 })

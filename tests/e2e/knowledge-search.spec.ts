@@ -1,16 +1,18 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import AxeBuilder from '@axe-core/playwright'
 import { test, expect, signIn } from './fixtures'
 
 test('knowledge search finds cross-project sources, filters, paginates and explains lexical matches @mobile', async ({ app, owner, page }) => {
-  const project = (await owner.post('/api/projects', { name: 'Knowledge search UI' })).body.project
-  const source = (await owner.post('/api/projects', { name: 'Source team' })).body.project
-  const curated = (await owner.post('/api/documents', { title: 'Shared account guide', body: 'Account configuration.', searchKeywords: ['credential rotation'] })).body.document
-  await owner.post(`/api/documents/${curated.id}/links`, { projectId: source.id })
-  const topic = (await owner.post(`/client/v1/projects/${project.id}/knowledge/topics`, { name: 'Accounts', description: 'Start with the guide.', mutationId: crypto.randomUUID() })).body.topic
-  await owner.put(`/client/v1/knowledge/topics/${topic.id}/documents/${curated.id}`, { expectedRevision: 1, mutationId: crypto.randomUUID() })
+  const project = (await owner.post<ClientContract.ProjectResult>('/api/projects', { name: 'Knowledge search UI' })).body.project
+  const source = (await owner.post<ClientContract.ProjectResult>('/api/projects', { name: 'Source team' })).body.project
+  const curated = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Shared account guide', body: 'Account configuration.', searchKeywords: ['credential rotation'] })).body.document
+  await owner.post<ClientContract.LinkResult>(`/api/documents/${curated.id}/links`, { projectId: source.id })
+  const topic = (await owner.post<Contract.KnowledgeTopicResult>(`/client/v1/projects/${project.id}/knowledge/topics`, { name: 'Accounts', description: 'Start with the guide.', mutationId: crypto.randomUUID() })).body.topic
+  await owner.put<Contract.KnowledgeTopicResult>(`/client/v1/knowledge/topics/${topic.id}/documents/${curated.id}`, { expectedRevision: 1, mutationId: crypto.randomUUID() })
   for (let i = 0; i < 21; i++) {
-    const d = (await owner.post('/api/documents', { title: `Linked reference ${i}`, body: 'Project source.' })).body.document
-    await owner.post(`/api/documents/${d.id}/links`, { projectId: project.id })
+    const d = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: `Linked reference ${i}`, body: 'Project source.' })).body.document
+    await owner.post<ClientContract.LinkResult>(`/api/documents/${d.id}/links`, { projectId: project.id })
   }
   let failRead = true
   await page.route('**/client/v1/documents?**', async (route) => {

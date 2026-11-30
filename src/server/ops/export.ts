@@ -85,7 +85,7 @@ export function exportWorkspace(dbPath: string, outDir: string): ExportSummary {
   const json = new JsonWriter(path.join(outDir, 'workspace.json'))
   try {
     db.exec('BEGIN') // snapshot เดียวกันตลอดการ export
-    const iter = (sql: string) => db.prepare(sql).iterate() as IterableIterator<Record<string, any>>
+    const iter = <T extends Record<string, unknown> = Record<string, unknown>>(sql: string) => db.prepare(sql).iterate() as IterableIterator<T & Record<string, unknown>>
     json.openObject()
     json.field('format', EXPORT_FORMAT)
     json.field('formatVersion', EXPORT_FORMAT_VERSION)
@@ -101,7 +101,7 @@ export function exportWorkspace(dbPath: string, outDir: string): ExportSummary {
     counts.projects = json.array(
       'projects',
       (function* () {
-        for (const p of iter(`SELECT id, system_key AS systemKey, name, description, labels, archived_at AS archivedAt, created_by AS createdBy,
+        for (const p of iter<{ labels: string }>(`SELECT id, system_key AS systemKey, name, description, labels, archived_at AS archivedAt, created_by AS createdBy,
           updated_by AS updatedBy, created_at AS createdAt, updated_at AS updatedAt FROM projects ORDER BY created_at, id`))
           yield parseLabels(p)
       })(),
@@ -109,7 +109,7 @@ export function exportWorkspace(dbPath: string, outDir: string): ExportSummary {
     counts.tasks = json.array(
       'tasks',
       (function* () {
-        for (const t of iter(`SELECT id, project_id AS projectId, parent_id AS parentId, title, description, status, priority, due_at AS dueAt,
+        for (const t of iter<{ id: string; title: string; labels: string }>(`SELECT id, project_id AS projectId, parent_id AS parentId, title, description, status, priority, due_at AS dueAt,
           assignee_id AS assigneeId, labels, completed_at AS completedAt, archived_at AS archivedAt, created_by AS createdBy, updated_by AS updatedBy,
           created_at AS createdAt, updated_at AS updatedAt FROM tasks ORDER BY created_at, id`))
           yield { ...parseLabels(t), markdown: `tasks/${exportFileName(t.title, t.id)}` }
@@ -120,7 +120,7 @@ export function exportWorkspace(dbPath: string, outDir: string): ExportSummary {
     counts.documents = json.array(
       'documents',
       (function* () {
-        for (const d of iter(`SELECT id, title, source_url AS sourceUrl, revision, knowledge_status AS status, owner_id AS ownerId,
+        for (const d of iter<{ id: string; title: string }>(`SELECT id, title, source_url AS sourceUrl, revision, knowledge_status AS status, owner_id AS ownerId,
           reviewed_at AS reviewedAt, reviewed_by AS reviewedBy, reviewed_revision AS reviewedRevision, archived_at AS archivedAt,
           created_by AS createdBy, updated_by AS updatedBy, created_at AS createdAt, updated_at AS updatedAt FROM documents ORDER BY created_at, id`))
           yield { ...d, ...documentMetadata(db, d.id), markdown: `documents/${exportFileName(d.title, d.id)}` }
@@ -146,7 +146,7 @@ export function exportWorkspace(dbPath: string, outDir: string): ExportSummary {
     counts.activity = json.array(
       'activity',
       (function* () {
-        for (const e of iter('SELECT id, actor_id AS actorId, verb, resource_type AS resourceType, resource_id AS resourceId, data, created_at AS createdAt FROM activity_events ORDER BY seq'))
+        for (const e of iter<{ data: string }>('SELECT id, actor_id AS actorId, verb, resource_type AS resourceType, resource_id AS resourceId, data, created_at AS createdAt FROM activity_events ORDER BY seq'))
           yield { ...e, data: JSON.parse(e.data) }
       })(),
     )
@@ -156,7 +156,7 @@ export function exportWorkspace(dbPath: string, outDir: string): ExportSummary {
     const docLinks = db.prepare(`SELECT 'task' AS type, task_id AS id FROM task_documents WHERE document_id = ? UNION ALL SELECT 'project', project_id FROM project_documents WHERE document_id = ?`)
     const relationsFor = db.prepare(`SELECT source_document_id AS sourceDocumentId, target_document_id AS targetDocumentId, relation_type AS type
       FROM document_relations WHERE source_document_id = ? OR target_document_id = ? ORDER BY source_document_id, target_document_id, relation_type`)
-    for (const d of iter(`SELECT id, title, body, source_url, revision, knowledge_status, owner_id, reviewed_at, reviewed_by, reviewed_revision,
+    for (const d of iter<{ id: string; title: string; body: string }>(`SELECT id, title, body, source_url, revision, knowledge_status, owner_id, reviewed_at, reviewed_by, reviewed_revision,
       archived_at, updated_at FROM documents ORDER BY id`)) {
       const links = docLinks.all(d.id, d.id) as Array<{ type: string; id: string }>
       const meta = {
@@ -179,7 +179,7 @@ export function exportWorkspace(dbPath: string, outDir: string): ExportSummary {
     }
     // Markdown: tasks (description + comment thread)
     const commentsFor = db.prepare(`SELECT c.kind, c.body, c.created_at, a.display_name, a.kind AS actor_kind FROM comments c JOIN actors a ON a.id = c.actor_id WHERE c.task_id = ? ORDER BY c.created_at, c.id`)
-    for (const t of iter(`SELECT t.id, t.title, t.description, t.status, t.priority, t.due_at, t.labels, t.archived_at, t.project_id, p.name AS project
+    for (const t of iter<{ id: string; title: string; labels: string }>(`SELECT t.id, t.title, t.description, t.status, t.priority, t.due_at, t.labels, t.archived_at, t.project_id, p.name AS project
         FROM tasks t JOIN projects p ON p.id = t.project_id ORDER BY t.id`)) {
       const meta = { id: t.id, title: t.title, project: t.project, projectId: t.project_id, status: t.status, priority: t.priority, dueAt: t.due_at, labels: JSON.parse(t.labels), archivedAt: t.archived_at }
       let body = frontMatter(meta) + `# ${t.title}\n\n${t.description}\n`

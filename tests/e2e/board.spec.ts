@@ -1,10 +1,12 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import { agentClient, createAgent } from '../helpers/client'
 import { expect, signIn, test } from './fixtures'
 
 test('board shows work by status and updates live after an agent mutation', async ({ app, owner, page }) => {
   const agent = await createAgent(owner, 'Live Agent')
-  const project = (await owner.post('/api/projects', { name: 'Realtime' })).body.project
-  const task = (await owner.post('/api/tasks', { title: 'Wire up websockets', projectId: project.id, status: 'ready' })).body.task
+  const project = (await owner.post<ClientContract.ProjectResult>('/api/projects', { name: 'Realtime' })).body.project
+  const task = (await owner.post<ClientContract.TaskResult>('/api/tasks', { title: 'Wire up websockets', projectId: project.id, status: 'ready' })).body.task
 
   await signIn(page, app)
   await page.goto(`${app.url}/tasks?view=board`)
@@ -13,7 +15,7 @@ test('board shows work by status and updates live after an agent mutation', asyn
   await expect(page.locator('[data-live="live"]')).toContainText('Connected')
 
   // agent เปลี่ยนสถานะผ่าน API — หน้าบอร์ดที่เปิดอยู่ต้องย้ายการ์ดเองโดยไม่ reload
-  await agentClient(app, agent).patch(`/api/tasks/${task.id}`, { status: 'in_progress', assigneeId: agent.id })
+  await agentClient(app, agent).patch<ClientContract.TaskResult>(`/api/tasks/${task.id}`, { status: 'in_progress', assigneeId: agent.id })
   const inProgress = page.getByRole('region', { name: 'In progress' })
   await expect(inProgress.getByRole('link', { name: 'Wire up websockets' })).toBeVisible()
   await expect(inProgress.getByText('Live Agent')).toBeVisible()
@@ -25,9 +27,9 @@ test('board shows work by status and updates live after an agent mutation', asyn
 })
 
 test('list filters, my tasks, search and activity views', async ({ app, owner, page }) => {
-  const me = (await owner.get('/api/auth/me')).body.actor
-  await owner.post('/api/tasks', { title: 'Filterable alpha', priority: 'urgent', assigneeId: me.id, labels: ['ops'] })
-  await owner.post('/api/tasks', { title: 'Filterable beta', priority: 'low' })
+  const me = (await owner.get<{ actor: Contract.PublicActor; csrfToken: string | null; via?: string }>('/api/auth/me')).body.actor
+  await owner.post<ClientContract.TaskResult>('/api/tasks', { title: 'Filterable alpha', priority: 'urgent', assigneeId: me.id, labels: ['ops'] })
+  await owner.post<ClientContract.TaskResult>('/api/tasks', { title: 'Filterable beta', priority: 'low' })
   await signIn(page, app)
 
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Tasks' }).click()
@@ -54,7 +56,7 @@ test('list filters, my tasks, search and activity views', async ({ app, owner, p
 })
 
 test('mobile: inspect a task and change its status @mobile', async ({ app, owner, page }) => {
-  const task = (await owner.post('/api/tasks', { title: 'Phone-sized work', status: 'ready' })).body.task
+  const task = (await owner.post<ClientContract.TaskResult>('/api/tasks', { title: 'Phone-sized work', status: 'ready' })).body.task
   await signIn(page, app)
   await page.goto(`${app.url}/tasks?view=board`)
   await page.getByRole('link', { name: 'Phone-sized work' }).click()
@@ -66,10 +68,11 @@ test('mobile: inspect a task and change its status @mobile', async ({ app, owner
   const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth)
   const clientWidth = await page.evaluate(() => document.documentElement.clientWidth)
   expect(scrollWidth).toBeLessThanOrEqual(clientWidth + 1)
-  expect((await owner.get(`/api/tasks/${task.id}`)).body.task.status).toBe('done')
+  expect((await owner.get<{ task: Contract.Task }>(`/api/tasks/${task.id}`)).body.task.status).toBe('done')
 })
 
 test('keyboard-only: create a task and change status without a pointer', async ({ app, owner: _owner, page }) => {
+  void _owner
   await signIn(page, app)
   await page.goto(`${app.url}/tasks/new`)
   await expect(page.getByLabel('Title')).toBeFocused()

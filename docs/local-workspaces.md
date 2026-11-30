@@ -78,7 +78,7 @@ database.
 
 Skill refresh uses version numbers. To install a missing skill or supporting template, or replace
 changed content at the same version, run `alice install-skill --client codex` (or `claude-code`) from
-the updated CLI, then restart the agent session. The four skills and their workflows are described in
+the updated CLI, then restart the agent session. The skills and their workflows are described in
 [Connecting AI agents](agents.md).
 
 `alice doctor --bundle DIR` shows the files it will write, then writes redacted diagnostics: the doctor

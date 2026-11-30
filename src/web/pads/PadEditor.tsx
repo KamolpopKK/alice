@@ -36,7 +36,7 @@ function usePadEntry(pad: Pad, actorId: string) {
  * Keyboard-first block editor: Task, Text and Heading lines with hierarchy, descriptions, mentions,
  * paste, reorder and session Undo. Every change is local first and synced through the model's outbox.
  */
-export function PadEditor({ pad, focusCapture, focusToken = null, expand }: { pad: Pad; focusCapture: boolean; focusToken?: string | null; expand: string[] }) {
+export function PadEditor({ pad, focusCapture, expand }: { pad: Pad; focusCapture: boolean; focusToken?: string | null; expand: string[] }) {
   const me = useMe()
   const entry = usePadEntry(pad, me.id)
   const model = entry.model
@@ -324,7 +324,7 @@ export function PadEditor({ pad, focusCapture, focusToken = null, expand }: { pa
   const apiRef = useRef(api)
   apiRef.current = api
   const stableApi = useMemo(
-    () => new Proxy({} as typeof api, { get: (_t, prop: string) => (...args: unknown[]) => (apiRef.current as any)[prop](...args) }),
+    () => new Proxy({} as typeof api, { get: (_t, prop: keyof typeof api) => (...args: unknown[]) => Reflect.apply(apiRef.current[prop], apiRef.current, args) }),
     [],
   )
 

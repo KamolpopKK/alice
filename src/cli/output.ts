@@ -16,7 +16,7 @@ export interface Column<T> {
 }
 
 const ESC = '\u001b['
-const strip = (s: string) => s.replace(/\u001b\[[0-9;]*m/g, '')
+const strip = (s: string) => s.replace(/\p{Cc}\[[0-9;]*m/gu, (sequence) => sequence.startsWith(ESC) ? '' : sequence)
 
 /** Workspace identity carried by every enveloped JSON result. */
 export interface EnvelopeWorkspace {

@@ -1,6 +1,8 @@
+import type { DeviceAuthorization, ClientCredentials, InviteInfo } from '../../src/shared/contracts'
+import type { IssuedToken } from '../../src/client/client'
 import type { RunningApp } from './app'
 
-export interface ApiResponse<T = any> {
+export interface ApiResponse<T = unknown> {
   status: number
   body: T
   headers: Headers
@@ -14,7 +16,7 @@ export class HttpClient {
 
   constructor(readonly baseUrl: string) {}
 
-  async request<T = any>(method: string, path: string, body?: unknown, extraHeaders: Record<string, string> = {}): Promise<ApiResponse<T>> {
+  async request<T = unknown>(method: string, path: string, body?: unknown, extraHeaders: Record<string, string> = {}): Promise<ApiResponse<T>> {
     const headers: Record<string, string> = { ...extraHeaders }
     if (body !== undefined) headers['content-type'] = 'application/json'
     if (this.cookie) headers.cookie = this.cookie
@@ -27,29 +29,29 @@ export class HttpClient {
       if (pair.startsWith('alice_session=')) this.cookie = pair.endsWith('=') ? null : pair
     }
     const text = await res.text()
-    let parsed: any = text
+    let parsed: unknown = text
     try {
       parsed = text ? JSON.parse(text) : null
     } catch {
       /* not json */
     }
-    if (parsed && typeof parsed === 'object' && typeof parsed.csrfToken === 'string') this.csrfToken = parsed.csrfToken
+    if (parsed && typeof parsed === 'object' && 'csrfToken' in parsed && typeof parsed.csrfToken === 'string') this.csrfToken = parsed.csrfToken
     return { status: res.status, body: parsed as T, headers: res.headers }
   }
 
-  get<T = any>(path: string) {
+  get<T = unknown>(path: string) {
     return this.request<T>('GET', path)
   }
-  post<T = any>(path: string, body: unknown = {}) {
+  post<T = unknown>(path: string, body: unknown = {}) {
     return this.request<T>('POST', path, body)
   }
-  put<T = any>(path: string, body: unknown = {}) {
+  put<T = unknown>(path: string, body: unknown = {}) {
     return this.request<T>('PUT', path, body)
   }
-  patch<T = any>(path: string, body: unknown = {}) {
+  patch<T = unknown>(path: string, body: unknown = {}) {
     return this.request<T>('PATCH', path, body)
   }
-  delete<T = any>(path: string, body?: unknown) {
+  delete<T = unknown>(path: string, body?: unknown) {
     return this.request<T>('DELETE', path, body)
   }
 }
@@ -64,7 +66,7 @@ export async function bootstrapOwner(app: RunningApp): Promise<HttpClient> {
 }
 
 export async function inviteHuman(owner: HttpClient, username: string, displayName = username): Promise<HttpClient> {
-  const invite = await owner.post('/api/invites', { note: username })
+  const invite = await owner.post<{ invite: InviteInfo; url: string }>('/api/invites', { note: username })
   if (invite.status !== 201) throw new Error(`invite failed: ${JSON.stringify(invite.body)}`)
   const token = new URL(invite.body.url).pathname.split('/').pop()!
   const client = new HttpClient(owner.baseUrl)
@@ -80,7 +82,7 @@ export interface AgentHandle {
 }
 
 export async function createAgent(owner: HttpClient, displayName: string): Promise<AgentHandle> {
-  const res = await owner.post('/api/agents', { displayName })
+  const res = await owner.post<IssuedToken>('/api/agents', { displayName })
   if (res.status !== 201) throw new Error(`agent failed: ${JSON.stringify(res.body)}`)
   return { id: res.body.agent.id, token: res.body.plaintextToken, tokenId: res.body.token.id }
 }
@@ -107,7 +109,7 @@ export async function deviceLogin(
   meta: { clientKind?: 'cli' | 'desktop'; clientName?: string; deviceName?: string; clientVersion?: string } = {},
 ): Promise<DeviceLogin> {
   const anon = new HttpClient(app.url)
-  const start = await anon.post('/client/v1/device/authorize', {
+  const start = await anon.post<DeviceAuthorization>('/client/v1/device/authorize', {
     clientKind: meta.clientKind ?? 'cli',
     clientName: meta.clientName ?? 'Alice CLI',
     deviceName: meta.deviceName ?? 'test-laptop',
@@ -116,7 +118,7 @@ export async function deviceLogin(
   if (start.status !== 201) throw new Error(`authorize failed: ${JSON.stringify(start.body)}`)
   const approved = await approver.post('/client/v1/device/approve', { userCode: start.body.userCode })
   if (approved.status !== 200) throw new Error(`approve failed: ${JSON.stringify(approved.body)}`)
-  const token = await anon.post('/client/v1/device/token', { deviceCode: start.body.deviceCode })
+  const token = await anon.post<ClientCredentials>('/client/v1/device/token', { deviceCode: start.body.deviceCode })
   if (token.status !== 200) throw new Error(`exchange failed: ${JSON.stringify(token.body)}`)
   const client = new HttpClient(app.url)
   client.bearer = token.body.accessToken

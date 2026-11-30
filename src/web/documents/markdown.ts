@@ -107,6 +107,7 @@ function normalize(node: JSONContent): JSONContent {
   const json = s.nodeFromJSON(node).toJSON() as JSONContent
   if (json.attrs && 'sourceBlock' in json.attrs) {
     const { sourceBlock: _id, ...attrs } = json.attrs
+    void _id
     json.attrs = attrs
   }
   return json

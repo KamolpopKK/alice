@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { agentClient, createAgent, type HttpClient } from '../helpers/client'
@@ -9,7 +11,7 @@ const stamp = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 const panel = (page: Page) => page.getByRole('complementary', { name: 'Task details' })
 
 async function newTask(owner: HttpClient, body: Record<string, unknown>) {
-  return (await owner.post(`${V1}/tasks`, body)).body.task as { id: string; title: string }
+  return (await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, body)).body.task as { id: string; title: string }
 }
 
 test('a task opens beside the List view, Back and Escape close it and focus returns to the task', async ({ app, owner, page }) => {
@@ -66,7 +68,7 @@ test('field changes show Saved next to the field, and failures stay next to the 
   const p = panel(page)
   await p.getByLabel('Priority').selectOption('urgent')
   await expect(p.locator('.task-property').filter({ has: page.getByLabel('Priority') }).getByRole('status')).toHaveText('Saved')
-  expect((await owner.get(`${V1}/tasks/${t.id}`)).body.task.priority).toBe('urgent')
+  expect((await owner.get<{ task: Contract.Task }>(`${V1}/tasks/${t.id}`)).body.task.priority).toBe('urgent')
   // แถวในรายการอัปเดตตามโดยไม่ต้อง reload
   await expect(page.getByRole('row', { name: new RegExp(t.title) }).getByText('Urgent')).toBeVisible()
 
@@ -79,7 +81,7 @@ test('field changes show Saved next to the field, and failures stay next to the 
   await page.getByLabel(`Status of ${t.title}`).selectOption('done')
   await expect(page.getByRole('row', { name: new RegExp(t.title) })).toContainText('Status not changed')
   await page.unroute(`**/client/v1/tasks/${t.id}`)
-  expect((await owner.get(`${V1}/tasks/${t.id}`)).body.task.status).toBe('ready')
+  expect((await owner.get<{ task: Contract.Task }>(`${V1}/tasks/${t.id}`)).body.task.status).toBe('ready')
 })
 
 test('editing warns when an agent changes the task meanwhile, and agent changes are attributed live', async ({ app, owner, page }) => {
@@ -91,7 +93,7 @@ test('editing warns when an agent changes the task meanwhile, and agent changes 
   const p = panel(page)
   await p.getByRole('button', { name: 'Edit' }).click()
   await p.getByLabel('Title').fill('My local title')
-  await agentClient(app, agent).patch(`/api/tasks/${t.id}`, { title: `${t.title} (agent)`, status: 'in_progress' })
+  await agentClient(app, agent).patch<ClientContract.TaskResult>(`/api/tasks/${t.id}`, { title: `${t.title} (agent)`, status: 'in_progress' })
   const warning = p.getByRole('alert').filter({ hasText: 'This task changed while you were editing' })
   await expect(warning).toContainText(botName)
   // สถานะที่ agent เปลี่ยนขึ้นทันที ทั้งใน panel และบนบอร์ด
@@ -151,7 +153,7 @@ test('filters, search and sort are shared across views, and saved views restore 
 test('rows and cards keep to the content budget; secondary details are in Task Detail', async ({ app, owner, page }) => {
   const s = stamp()
   const parent = await newTask(owner, { title: `Budget parent ${s}`, status: 'ready', priority: 'low', labels: ['budget-label'], description: 'Only in detail' })
-  await owner.post(`${V1}/tasks`, { title: `Budget child ${s}`, parentId: parent.id })
+  await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: `Budget child ${s}`, parentId: parent.id })
   await signIn(page, app)
   await page.goto(`${app.url}/tasks?view=board`)
   const card = page.getByRole('region', { name: 'Ready' }).getByRole('listitem').filter({ has: page.getByRole('link', { name: parent.title }) })
@@ -166,7 +168,7 @@ test('rows and cards keep to the content budget; secondary details are in Task D
 })
 
 test('phones open Task Detail as a full-height sheet that returns focus on close @mobile', async ({ app, owner, page }) => {
-  const t = await newTask(owner, { title: `Sheet ${stamp()}`, assigneeId: (await owner.get(`${V1}/auth/me`)).body.actor.id })
+  const t = await newTask(owner, { title: `Sheet ${stamp()}`, assigneeId: (await owner.get<{ actor: Contract.PublicActor; csrfToken: string | null; via?: string }>(`${V1}/auth/me`)).body.actor.id })
   await page.setViewportSize({ width: 390, height: 844 })
   await signIn(page, app)
   await page.goto(`${app.url}/tasks?view=my-work`)
@@ -187,7 +189,7 @@ test('phones open Task Detail as a full-height sheet that returns focus on close
 
 for (const scheme of ['light', 'dark'] as const) {
   test(`every Tasks view and Task Detail passes axe and reflows at 320 px (${scheme})`, async ({ app, owner, page }) => {
-    const t = await newTask(owner, { title: `Axe ${stamp()}`, priority: 'urgent', status: 'blocked', assigneeId: (await owner.get(`${V1}/auth/me`)).body.actor.id, dueAt: '2020-01-01' })
+    const t = await newTask(owner, { title: `Axe ${stamp()}`, priority: 'urgent', status: 'blocked', assigneeId: (await owner.get<{ actor: Contract.PublicActor; csrfToken: string | null; via?: string }>(`${V1}/auth/me`)).body.actor.id, dueAt: '2020-01-01' })
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' })
     await signIn(page, app)
     const axe = async (where: string) => {
@@ -230,8 +232,8 @@ test('List selection changes several tasks at once and keeps failures selected',
   await expect(bar).toContainText('2 selected')
   await bar.getByLabel('Set status of selected tasks').selectOption('done')
   await expect(bar).toContainText('Status set to Done: 2 tasks.')
-  for (const t of [a, b]) expect((await owner.get(`${V1}/tasks/${t.id}`)).body.task.status).toBe('done')
-  expect((await owner.get(`${V1}/tasks/${c.id}`)).body.task.status).toBe('ready')
+  for (const t of [a, b]) expect((await owner.get<{ task: Contract.Task }>(`${V1}/tasks/${t.id}`)).body.task.status).toBe('done')
+  expect((await owner.get<{ task: Contract.Task }>(`${V1}/tasks/${c.id}`)).body.task.status).toBe('ready')
 
   // งานที่เปลี่ยนไม่สำเร็จยังถูกเลือกไว้
   await all.check()
@@ -241,7 +243,7 @@ test('List selection changes several tasks at once and keeps failures selected',
   await expect(page.getByLabel(`Select ${c.title}`)).toBeChecked()
   await expect(page.getByLabel(`Select ${a.title}`)).not.toBeChecked()
   await page.unroute(`**/client/v1/tasks/${c.id}`)
-  const act = (await owner.get(`${V1}/tasks/${a.id}/activity`)).body.items as Array<{ actor: { displayName: string } }>
+  const act = (await owner.get<Contract.Page<Contract.ActivityEvent>>(`${V1}/tasks/${a.id}/activity`)).body.items as Array<{ actor: { displayName: string } }>
   expect(act[0].actor.displayName).toBe('Olivia Owner')
 })
 
@@ -298,7 +300,7 @@ test('dragging a card to another Board column changes its status and says so', a
   await expect(page.getByRole('region', { name: 'In progress' }).getByRole('link', { name: t.title })).toBeVisible()
   // การลากไม่นับเป็นคลิกเปิด task
   await expect(panel(page)).toHaveCount(0)
-  expect((await owner.get(`${V1}/tasks/${t.id}`)).body.task.status).toBe('in_progress')
+  expect((await owner.get<{ task: Contract.Task }>(`${V1}/tasks/${t.id}`)).body.task.status).toBe('in_progress')
 
   // ลากจากชื่องานก็ได้
   const titleBox = (await page.getByRole('region', { name: 'In progress' }).getByRole('link', { name: t.title }).boundingBox())!
@@ -341,7 +343,7 @@ test('a drag that is cancelled, dropped on its own column or started on a contro
   await expect(page.getByRole('region', { name: 'Ready' }).getByRole('link', { name: t.title })).toBeVisible()
   await expect(panel(page)).toHaveCount(0)
   expect(updates).toBe(0)
-  expect((await owner.get(`${V1}/tasks/${t.id}`)).body.task.status).toBe('ready')
+  expect((await owner.get<{ task: Contract.Task }>(`${V1}/tasks/${t.id}`)).body.task.status).toBe('ready')
 })
 
 test('dragging to the edge of the Board scrolls to columns that were off screen', async ({ app, owner, page }) => {
@@ -366,7 +368,7 @@ test('dragging to the edge of the Board scrolls to columns that were off screen'
   await page.mouse.move(Math.min(target.x + 60, boardBox.x + boardBox.width - 20), target.y + 40, { steps: 5 })
   await page.mouse.up()
   await expect(page.getByRole('status').filter({ hasText: `Moved ${t.title} to Canceled.` })).toBeVisible()
-  expect((await owner.get(`${V1}/tasks/${t.id}`)).body.task.status).toBe('canceled')
+  expect((await owner.get<{ task: Contract.Task }>(`${V1}/tasks/${t.id}`)).body.task.status).toBe('canceled')
 })
 
 test('a move the server rejects says so and leaves the card where the server has it', async ({ app, owner, page }) => {
@@ -383,7 +385,7 @@ test('a move the server rejects says so and leaves the card where the server has
   await expect(page.getByText(`${t.title} was not moved:`)).toBeVisible()
   await expect(page.getByRole('status').filter({ hasText: `Moved ${t.title}` })).toHaveCount(0)
   await expect(page.getByRole('region', { name: 'Ready' }).getByRole('link', { name: t.title })).toBeVisible()
-  expect((await owner.get(`${V1}/tasks/${t.id}`)).body.task.status).toBe('ready')
+  expect((await owner.get<{ task: Contract.Task }>(`${V1}/tasks/${t.id}`)).body.task.status).toBe('ready')
   await page.unroute(`**/client/v1/tasks/${t.id}`)
 })
 
@@ -409,7 +411,7 @@ test('@mobile a long press drags a card on touch, while a quick swipe scrolls th
   await touch('touchEnd')
   await expect.poll(scrollTop).toBeGreaterThan(before)
   await expect(page.locator('.tasks-card-drag.is-drag-source')).toHaveCount(0)
-  expect((await owner.get(`${V1}/tasks/${t.id}`)).body.task.status).toBe('ready')
+  expect((await owner.get<{ task: Contract.Task }>(`${V1}/tasks/${t.id}`)).body.task.status).toBe('ready')
 
   // กดค้างแล้วลากลงไปที่คอลัมน์ถัดไป
   await card.scrollIntoViewIfNeeded()
@@ -423,5 +425,5 @@ test('@mobile a long press drags a card on touch, while a quick swipe scrolls th
   await touch('touchEnd')
   await expect(page.getByRole('status').filter({ hasText: `Moved ${t.title} to In progress.` })).toBeVisible()
   await expect(panel(page)).toHaveCount(0)
-  expect((await owner.get(`${V1}/tasks/${t.id}`)).body.task.status).toBe('in_progress')
+  expect((await owner.get<{ task: Contract.Task }>(`${V1}/tasks/${t.id}`)).body.task.status).toBe('in_progress')
 })

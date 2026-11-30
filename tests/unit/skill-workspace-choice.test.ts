@@ -51,7 +51,7 @@ describe('the shared project files guide', () => {
 
 describe('the shared document knowledge guide', () => {
   const guide = fs.readFileSync(path.join(ROOT, 'skill/_shared/DOCUMENT-KNOWLEDGE.md'), 'utf8')
-  const skills = ['alice', 'alice-plan', 'alice-think', 'alice-spec', 'alice-understand', 'alice-demo', 'alice-curate']
+  const skills = ['alice', 'alice-plan', 'alice-think', 'alice-spec', 'alice-understand', 'alice-demo', 'alice-curate', 'alice-setup']
 
   it('is required by every skill and distinguishes runtime documents from project files', () => {
     for (const skill of skills) {
@@ -78,7 +78,9 @@ describe('sections every skill carries word for word', () => {
 
   for (const heading of ['## Naming tasks and documents', '## Choose where you work first', '## Using the `alice` command', '## Recovering from errors', '## Quick reference']) {
     it(heading, () => {
-      const [first, ...rest] = skills.map((s) => [s, section(read(s), heading)] as const)
+      // setup ทำงานกับ repo ได้โดยไม่มี Alice: เฉพาะส่วนเลือก workspace ใช้กติกา optional ของมัน
+      const applicable = heading === '## Choose where you work first' ? skills.filter((s) => s !== 'alice-setup') : skills
+      const [first, ...rest] = applicable.map((s) => [s, section(read(s), heading)] as const)
       expect(first[1], `${first[0]} has ${heading}`).not.toBeNull()
       for (const [skill, text] of rest) expect(text, `${skill} matches ${first[0]}`).toBe(first[1])
     })

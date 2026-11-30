@@ -1,3 +1,4 @@
+import type { StageBinding, FeedbackBinding } from '../helpers/demo-types'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -73,8 +74,8 @@ import { stylePresets } from '../../skill/alice-demo/demo-styles.mjs'
 it('reuses unchanged normalized media after fresh approval and rejects changed capture inputs', async () => {
   const { root, source, m } = await setup()
   let current = source
-  const v2: any = { ...m, version: 2, purpose: 'production', visual: structuredClone(stylePresets[0].visual), review: { mode: 'images', sceneId: 's1', start: 0, artifactHash: 'a'.repeat(64) }, render: { seed: 1, localTime: true, toolVersions: { ffmpeg: 'fixture' } }, scenes: [{ ...m.scenes[0], dependencies: [] }] }
-  const options = { readSource: async () => current, authorize: async (b: any) => ({ stage: b.stage, sourceHash: b.source.hash, inputHash: b.inputHash, reviewedArtifactHash: b.review.artifactHash, reference: 'controlled fixture production authorization' }), checkTools: async () => ({ ffmpeg: 'fixture' }) }
+  const v2 = { ...m, version: 2, purpose: 'production', visual: structuredClone(stylePresets[0].visual), review: { mode: 'images', sceneId: 's1', start: 0, artifactHash: 'a'.repeat(64) }, render: { seed: 1, localTime: true, toolVersions: { ffmpeg: 'fixture' } }, scenes: [{ ...m.scenes[0], dependencies: [] }] }
+  const options = { readSource: async () => current, authorize: async (b: StageBinding) => ({ stage: b.stage, sourceHash: b.source.hash, inputHash: b.inputHash, reviewedArtifactHash: b.review.artifactHash, reference: 'controlled fixture production authorization' }), checkTools: async () => ({ ffmpeg: 'fixture' }) }
   await importCapture(root, v2, 's1', options)
   const first = await renderVideo(root, v2, options)
   expect(first.cache[0].cached).toBe(false)
@@ -99,9 +100,9 @@ it('applies only approved feedback and republishes a matched latest preview pack
   fs.symlinkSync(path.resolve('node_modules'), path.join(root, 'node_modules'))
   fs.copyFileSync('skill/alice-demo/scene-template.html', path.join(root, 'scene.html'))
   let current = snapshotSource({ id: 'doc_fixture', title: 'Controlled feedback story', body: 'First: original; Second: unchanged', revision: 1 })
-  const before: any = { version: 2, purpose: 'production', source: current, visual: structuredClone(stylePresets[0].visual), review: { mode: 'images', sceneId: 'first', start: 0, artifactHash: 'a'.repeat(64) }, render: { seed: 1, localTime: true, toolVersions: { chromium: 'fixture' } }, video: { width: 640, height: 360, fps: 10 }, narration: null, subtitles: false,
+  const before = { version: 2, purpose: 'production', source: current, visual: structuredClone(stylePresets[0].visual), review: { mode: 'images', sceneId: 'first', start: 0, artifactHash: 'a'.repeat(64) }, render: { seed: 1, localTime: true, toolVersions: { chromium: 'fixture' } }, video: { width: 640, height: 360, fps: 10 }, narration: null, subtitles: false,
     scenes: ['first', 'second'].map((id, i) => ({ id, title: id, onScreenText: 'ไทย API original', type: 'html', html: 'scene.html', start: i * 0.6, duration: 0.6, dependencies: [] })) }
-  const options = { readSource: async () => current, authorize: async (b: any) => b.stage === 'feedback'
+  const options = { readSource: async () => current, authorize: async (b: StageBinding | FeedbackBinding) => b.stage === 'feedback'
     ? { stage: b.stage, sourceHash: b.source.hash, videoHash: b.videoHash, planHash: b.planHash, approvedIds: b.approvedIds, reference: 'controlled fixture: approve copy only' }
     : { stage: b.stage, sourceHash: b.source.hash, inputHash: b.inputHash, reviewedArtifactHash: b.review.artifactHash, reference: 'controlled fixture, simulated production consent' }, checkTools: async () => ({ ffmpeg: 'fixture' }) }
   writeJson(root, 'source.json', current)
@@ -140,12 +141,12 @@ it('applies only approved feedback and republishes a matched latest preview pack
 
 it('retains the MP4 and previous latest preview when contact-sheet extraction fails', async () => {
   const { root, source, m } = await setup()
-  const v2: any = { ...m, version: 2, purpose: 'production', visual: structuredClone(stylePresets[0].visual), review: { mode: 'images', sceneId: 's1', start: 0, artifactHash: 'b'.repeat(64) }, render: { seed: 1, localTime: true, toolVersions: { ffmpeg: 'fixture' } }, scenes: [{ ...m.scenes[0], dependencies: [] }] }
-  const options = { readSource: async () => source, authorize: async (b: any) => ({ stage: b.stage, sourceHash: b.source.hash, inputHash: b.inputHash, reviewedArtifactHash: b.review.artifactHash, reference: 'controlled fixture' }), checkTools: async () => ({}) }
+  const v2 = { ...m, version: 2, purpose: 'production', visual: structuredClone(stylePresets[0].visual), review: { mode: 'images', sceneId: 's1', start: 0, artifactHash: 'b'.repeat(64) }, render: { seed: 1, localTime: true, toolVersions: { ffmpeg: 'fixture' } }, scenes: [{ ...m.scenes[0], dependencies: [] }] }
+  const options = { readSource: async () => source, authorize: async (b: StageBinding) => ({ stage: b.stage, sourceHash: b.source.hash, inputHash: b.inputHash, reviewedArtifactHash: b.review.artifactHash, reference: 'controlled fixture' }), checkTools: async () => ({}) }
   await importCapture(root, v2, 's1', options)
   const first = await renderVideo(root, v2, options)
   const previous = fs.readFileSync(path.join(root, 'latest.json'), 'utf8')
-  await expect(renderVideo(root, v2, { ...options, run: async (cmd: string, args: string[], config: any) => {
+  await expect(renderVideo(root, v2, { ...options, run: async (cmd: string, args: string[], config: { env?: NodeJS.ProcessEnv; cwd?: string; timeoutMs?: number }) => {
     if (args.includes('-fps_mode')) throw new Error('forced contact extraction failure')
     return runTool(cmd, args, config)
   } })).rejects.toMatchObject({ code: 'REVIEW_INCOMPLETE' })

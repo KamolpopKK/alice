@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import type { Comment, Page, Task } from '../../shared/contracts'
+import type { Task } from '../../shared/contracts'
 import { client } from '../api'
 import { Markdown } from './Markdown'
 import { ActorBadge, ErrorMessage, formatDate } from './ui'

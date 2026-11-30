@@ -67,7 +67,7 @@ export function validateAlias(alias: string): string {
 
 export function validateName(name: string): string {
   const clean = name.trim()
-  if (!clean || clean.length > 80 || /[\u0000-\u001f]/.test(clean)) throw new AliceError('VALIDATION_ERROR', 'Workspace names are 1–80 characters without control characters')
+  if (!clean || clean.length > 80 || Array.from(clean).some((char) => char.charCodeAt(0) < 32)) throw new AliceError('VALIDATION_ERROR', 'Workspace names are 1–80 characters without control characters')
   return clean
 }
 

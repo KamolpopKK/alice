@@ -1,3 +1,4 @@
+import type * as Contract from '../../src/shared/contracts'
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -30,7 +31,7 @@ beforeAll(async () => {
   await alice(home, ['profile', 'add', 'work', '--server', app.url])
   const login = await startAlice(home, ['--workspace', 'work', 'auth', 'login', '--no-browser'])
   const [, code] = await login.waitForStderr(/code ([A-Z]{4}-[A-Z]{4})/)
-  await owner.post('/client/v1/device/approve', { userCode: code })
+  await owner.post<{ session: Contract.ClientSessionInfo }>('/client/v1/device/approve', { userCode: code })
   expect((await login.done).code).toBe(0)
   project = (await json(['project', 'create', '--name', 'Knowledge CLI'])).id
 })

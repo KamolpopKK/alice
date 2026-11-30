@@ -1,3 +1,4 @@
+import type * as Contract from '../../src/shared/contracts'
 // ถ่าย screenshot เมทริกซ์ของหน้า auth สำหรับรีวิวเทียบกับภาพอ้างอิง
 // usage: npm run build:web && npx tsx scripts/verify/capture-auth-screens.ts [OUT_DIR]
 import fs from 'node:fs'
@@ -11,7 +12,7 @@ fs.mkdirSync(out, { recursive: true })
 const app = await startApp()
 const fresh = await startApp()
 const owner = await bootstrapOwner(app)
-const invite = (await owner.post('/client/v1/invites', { note: 'screens' })).body.url as string
+const invite = (await owner.post<{ invite: Contract.InviteInfo; url: string }>('/client/v1/invites', { note: 'screens' })).body.url as string
 const STATES: Array<[string, string]> = [
   ['sign-in', `${app.url}/login`],
   ['setup', `${fresh.url}/setup`],

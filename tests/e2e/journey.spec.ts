@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import { createAgent } from '../helpers/client'
 import { connectMcp } from '../helpers/mcp'
 import { expect, signIn, test } from './fixtures'
@@ -30,22 +32,22 @@ test('human and agent operate on one authoritative board @mobile', async ({ app,
 
   // agent: claim → context → comment → edit doc → complete (หน้าเว็บเปิดค้างไว้ตลอด)
   const mcp = await connectMcp(app.url, agent.token)
-  const ready = await mcp.ok('list_tasks', { status: ['ready'], assigneeId: ['none'] })
-  expect(ready.items.map((t: any) => t.id)).toContain(taskId)
-  await mcp.ok('claim_task', { id: taskId })
+  const ready = await mcp.ok<Contract.Page<Contract.Task>>('list_tasks', { status: ['ready'], assigneeId: ['none'] })
+  expect(ready.items.map((t) => t.id)).toContain(taskId)
+  await mcp.ok<ClientContract.TaskResult>('claim_task', { id: taskId })
   await expect(page.getByLabel('Status')).toHaveValue('in_progress')
   await expect(page.getByLabel('Assignee')).toHaveValue(agent.id)
 
-  const context = await mcp.ok('get_task_context', { id: taskId })
+  const context = await mcp.ok<Contract.TaskContext>('get_task_context', { id: taskId })
   expect(context.project.name).toBe('Customer portal')
   const docId = context.documents.items[0].id
   expect(context.documents.items[0].body).toContain('30 minutes')
 
-  await mcp.ok('add_comment', { taskId, body: 'Starting with the email template.' })
+  await mcp.ok<ClientContract.CommentResult>('add_comment', { taskId, body: 'Starting with the email template.' })
   await expect(page.getByText('Starting with the email template.')).toBeVisible()
 
-  await mcp.ok('update_document', { id: docId, body: 'Email a one-time link valid for 15 minutes.' })
-  await mcp.ok('complete_task', { id: taskId, summary: 'Reset flow shipped; link lifetime reduced to 15 minutes.' })
+  await mcp.ok<ClientContract.DocumentResult>('update_document', { id: docId, body: 'Email a one-time link valid for 15 minutes.' })
+  await mcp.ok<ClientContract.CompletionResult>('complete_task', { id: taskId, summary: 'Reset flow shipped; link lifetime reduced to 15 minutes.' })
   await mcp.close()
 
   await expect(page.getByLabel('Status')).toHaveValue('done')

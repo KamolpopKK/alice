@@ -14,11 +14,16 @@ export interface RelationSlice {
 }
 
 /** Relationship lookups; replaced by the relationships module. */
-export const RELATIONS = {
-  parent: (_db: DB, _taskId: string): TaskRef | null => null,
-  children: (_db: DB, _taskId: string, _limit: number): RelationSlice => ({ items: [], total: 0 }),
-  blockers: (_db: DB, _taskId: string, _limit: number): RelationSlice => ({ items: [], total: 0 }),
-  blocking: (_db: DB, _taskId: string, _limit: number): RelationSlice => ({ items: [], total: 0 }),
+export const RELATIONS: {
+  parent(db: DB, taskId: string): TaskRef | null
+  children(db: DB, taskId: string, limit: number): RelationSlice
+  blockers(db: DB, taskId: string, limit: number): RelationSlice
+  blocking(db: DB, taskId: string, limit: number): RelationSlice
+} = {
+  parent: () => null,
+  children: () => ({ items: [], total: 0 }),
+  blockers: () => ({ items: [], total: 0 }),
+  blocking: () => ({ items: [], total: 0 }),
 }
 
 const COMMENT_BODY_CAP = 2_000

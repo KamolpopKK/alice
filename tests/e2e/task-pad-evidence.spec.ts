@@ -1,3 +1,6 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as PadContract from '../../src/shared/pads'
+import type * as ClientContract from '../../src/client/client'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
@@ -16,20 +19,20 @@ test('capture Task Pad evidence', async ({ app, owner, browser }) => {
   test.setTimeout(120_000)
   fs.mkdirSync(OUT, { recursive: true })
   const t = (x: string) => [{ type: 'text', text: x }]
-  const project = (await owner.post(`${V1}/projects`, { name: 'Website' })).body.project
-  const hero = (await owner.post(`${V1}/tasks`, { title: 'Hero illustration', projectId: project.id })).body.task
-  await owner.post(`${V1}/pads`, { name: 'Standup — Monday' })
-  const pinned = (await owner.post(`${V1}/pads`, { name: 'Hiring loop' })).body.pad
-  await owner.patch(`${V1}/pads/${pinned.id}`, { pinned: true })
-  const pad = (await owner.post(`${V1}/pads`, { name: 'Design review call' })).body.pad
-  const h = (await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'heading', content: t('Decisions') })).body.block
-  const a = (await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'text', parentId: h.id, content: [{ type: 'text', text: 'Dana wants the empty state reviewed before ' }, { type: 'mention', taskId: hero.id }] })).body.block
-  const b = (await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'task', parentId: h.id, afterId: a.id, title: 'Send revised mockups to Dana' })).body.block
-  await owner.patch(`${V1}/pads/${pad.id}/blocks/${b.id}`, { description: 'Include the dark theme variants.' })
-  const c = (await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'task', taskId: hero.id, parentId: h.id, afterId: b.id })).body.block
-  await owner.post(`${V1}/pads/${pad.id}/blocks/${c.id}/complete`, {})
-  const q = (await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'heading', afterId: h.id, content: t('Open questions') })).body.block
-  await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'text', parentId: q.id, content: t('Do we ship the onboarding tour in this release?') })
+  const project = (await owner.post<ClientContract.ProjectResult>(`${V1}/projects`, { name: 'Website' })).body.project
+  const hero = (await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: 'Hero illustration', projectId: project.id })).body.task
+  await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name: 'Standup — Monday' })
+  const pinned = (await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name: 'Hiring loop' })).body.pad
+  await owner.patch<{ pad: PadContract.Pad }>(`${V1}/pads/${pinned.id}`, { pinned: true })
+  const pad = (await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name: 'Design review call' })).body.pad
+  const h = (await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'heading', content: t('Decisions') })).body.block
+  const a = (await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'text', parentId: h.id, content: [{ type: 'text', text: 'Dana wants the empty state reviewed before ' }, { type: 'mention', taskId: hero.id }] })).body.block
+  const b = (await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'task', parentId: h.id, afterId: a.id, title: 'Send revised mockups to Dana' })).body.block
+  await owner.patch<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks/${b.id}`, { description: 'Include the dark theme variants.' })
+  const c = (await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'task', taskId: hero.id, parentId: h.id, afterId: b.id })).body.block
+  await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks/${c.id}/complete`, {})
+  const q = (await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'heading', afterId: h.id, content: t('Open questions') })).body.block
+  await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'text', parentId: q.id, content: t('Do we ship the onboarding tour in this release?') })
 
   for (const scheme of ['light', 'dark'] as const) {
     const ctx = await browser.newContext({ colorScheme: scheme, viewport: { width: 1440, height: 900 } })
@@ -95,7 +98,7 @@ test('capture Task Pad evidence', async ({ app, owner, browser }) => {
   await d.getByRole('button', { name: 'Add server' }).click()
   await d.getByRole('button', { name: 'Sign in with browser' }).click()
   await expect(d.getByLabel('Sign-in code')).toHaveText(/^[A-Z]{4}-[A-Z]{4}$/)
-  await owner.post('/client/v1/device/approve', { userCode: native.pendingUserCode })
+  await owner.post<{ session: Contract.ClientSessionInfo }>('/client/v1/device/approve', { userCode: native.pendingUserCode })
   await expect(accountButton(d)).toBeVisible()
   await d.goto(`${app.url}/pads`)
   await d.getByRole('button', { name: 'More pad options' }).click()

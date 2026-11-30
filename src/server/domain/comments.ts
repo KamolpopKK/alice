@@ -12,12 +12,20 @@ import { applyTaskPatch, getTask, requireTaskRow, type TaskMutationResult } from
 
 const COMMENT_SELECT = `SELECT c.*, ${actorCols('a', 'author')} FROM comments c JOIN actors a ON a.id = c.actor_id`
 
-function toComment(row: Record<string, any>): Comment {
+interface CommentRow extends Record<string, unknown> {
+  id: string
+  task_id: string
+  kind: CommentKind
+  body: string
+  created_at: string
+}
+
+function toComment(row: CommentRow): Comment {
   return { id: row.id, taskId: row.task_id, kind: row.kind, body: row.body, author: actorRefFrom(row, 'author')!, createdAt: row.created_at }
 }
 
 export function getComment(db: DB, id: string): Comment {
-  return toComment(db.prepare(`${COMMENT_SELECT} WHERE c.id = ?`).get(id) as Record<string, any>)
+  return toComment(db.prepare(`${COMMENT_SELECT} WHERE c.id = ?`).get(id) as CommentRow)
 }
 
 /** Inserts a comment inside an existing mutation; returns its id. */
@@ -65,7 +73,7 @@ export function listComments(ctx: AppContext, taskId: string, input: z.infer<typ
   }
   const rows = ctx.db
     .prepare(`${COMMENT_SELECT} WHERE ${where.join(' AND ')} ORDER BY c.created_at ${input.order}, c.id ${input.order} LIMIT ?`)
-    .all(...params, limit + 1) as Array<Record<string, any>>
+    .all(...params, limit + 1) as CommentRow[]
   const page = rows.slice(0, limit)
   const last = page[page.length - 1]
   return { items: page.map(toComment), nextCursor: rows.length > limit ? encodeCursor([last.created_at, last.id]) : null }

@@ -1,3 +1,6 @@
+import type { LoginStarted } from '../../src/web/desktop/native'
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import { accountButton } from './fixtures'
 import fs from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
@@ -83,7 +86,7 @@ test('Web, CLI, Desktop and an MCP agent tell the same story on one board', asyn
   const desktop = await DesktopProbe.start()
   try {
     await desktop.send({ cmd: 'add_profile', name: 'work', server: app.url })
-    const started = await desktop.send({ cmd: 'login', profile: 'work' })
+    const started = await desktop.send<LoginStarted>({ cmd: 'login', profile: 'work' })
     await approveInBrowser(page, started.userCode)
     await desktop.waitFor((e) => e.event === 'alice://auth' && e.payload.status === 'signed_in')
     await desktop.send({ cmd: 'subscribe' })
@@ -93,20 +96,20 @@ test('Web, CLI, Desktop and an MCP agent tell the same story on one board', asyn
     const bot = await createAgent(owner, 'Launch Bot')
     secrets.push(bot.token)
     const mcp = await connectMcp(app.url, bot.token)
-    const ready = await mcp.ok('list_tasks', { status: ['ready'], assigneeId: ['none'] })
+    const ready = await mcp.ok<Contract.Page<Contract.Task>>('list_tasks', { status: ['ready'], assigneeId: ['none'] })
     expect(ready.items.map((t: { id: string }) => t.id)).toContain(taskId)
-    await mcp.ok('claim_task', { id: taskId })
+    await mcp.ok<ClientContract.TaskResult>('claim_task', { id: taskId })
     await desktop.waitFor((e) => e.event === 'alice://events' && e.payload.type === 'invalidate' && e.payload.data.id === taskId && e.payload.data.mutation === 'task.claimed')
 
     // Desktop drops its stream; the agent keeps working; Desktop resumes from its last position
     const resumeFrom = Math.max(...desktop.invalidations().map((e) => e.position))
     await desktop.send({ cmd: 'unsubscribe' })
-    const context = await mcp.ok('get_task_context', { id: taskId })
+    const context = await mcp.ok<Contract.TaskContext>('get_task_context', { id: taskId })
     expect(context.documents.items.map((d: { id: string; body: string }) => [d.id, d.body])).toEqual([[docId, 'Plan v1: email on Monday.']])
     expect(context.task.description).toBe('Write and send the **launch email**.\n')
-    await mcp.ok('add_comment', { taskId, body: 'Drafted the email; sending after review.' })
-    await mcp.ok('update_document', { id: docId, body: 'Plan v2: email sent Tuesday 09:00.' })
-    await mcp.ok('complete_task', { id: taskId, summary: 'Launch email sent. Plan updated to v2.' })
+    await mcp.ok<ClientContract.CommentResult>('add_comment', { taskId, body: 'Drafted the email; sending after review.' })
+    await mcp.ok<ClientContract.DocumentResult>('update_document', { id: docId, body: 'Plan v2: email sent Tuesday 09:00.' })
+    await mcp.ok<ClientContract.CompletionResult>('complete_task', { id: taskId, summary: 'Launch email sent. Plan updated to v2.' })
     await mcp.close()
 
     const before = desktop.events.length
@@ -114,7 +117,7 @@ test('Web, CLI, Desktop and an MCP agent tell the same story on one board', asyn
     await desktop.waitFor((e) => e.event === 'alice://events' && e.payload.type === 'invalidate' && e.payload.data.kind === 'task' && e.payload.data.mutation === 'task.completed')
     const replayed = desktop.events.slice(before).filter((e) => e.event === 'alice://events')
     expect(replayed.some((e) => e.payload.type === 'reset')).toBe(false)
-    const mutations = replayed.filter((e) => e.payload.type === 'invalidate').map((e) => `${e.payload.data.kind}:${e.payload.data.mutation}`)
+    const mutations = replayed.flatMap((e) => e.payload.type === 'invalidate' ? [`${e.payload.data.kind}:${e.payload.data.mutation}`] : [])
     expect(mutations).toEqual(expect.arrayContaining(['task:comment.added', 'document:document.updated', 'task:task.completed']))
 
     // ---- Same final state everywhere
@@ -126,13 +129,13 @@ test('Web, CLI, Desktop and an MCP agent tell the same story on one board', asyn
       comments: JSON.parse((await alice(home, ['task', 'comments', taskId, '--json'])).stdout),
     }
     const viaDesktop = {
-      task: (await desktop.request('GET', `/tasks/${taskId}`)).data.task,
-      activity: (await desktop.request('GET', `/tasks/${taskId}/activity`)).data.items,
-      doc: (await desktop.request('GET', `/documents/${docId}`)).data.document,
-      comments: (await desktop.request('GET', `/tasks/${taskId}/comments`)).data.items,
+      task: (await desktop.request<{ task: Contract.Task }>('GET', `/tasks/${taskId}`)).data.task,
+      activity: (await desktop.request<Contract.Page<Contract.ActivityEvent>>('GET', `/tasks/${taskId}/activity`)).data.items,
+      doc: (await desktop.request<{ document: Contract.DocumentDetail }>('GET', `/documents/${docId}`)).data.document,
+      comments: (await desktop.request<Contract.Page<Contract.Comment>>('GET', `/tasks/${taskId}/comments`)).data.items,
     }
     const agentView = await connectMcp(app.url, bot.token)
-    const viaMcp = { task: (await agentView.ok('get_task', { id: taskId })).task, doc: (await agentView.ok('get_document', { id: docId })).document }
+    const viaMcp = { task: (await agentView.ok<{ task: Contract.Task }>('get_task', { id: taskId })).task, doc: (await agentView.ok<Contract.DocumentContent & { document: Contract.DocumentDetail }>('get_document', { id: docId })).document }
     await agentView.close()
 
     for (const view of [viaCli, viaDesktop]) {
@@ -185,8 +188,8 @@ test('knowledge curation, context and revision-safe reads agree across Web CLI D
   await page.getByLabel('Password', { exact: true }).fill(OWNER.password)
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect(accountButton(page)).toBeVisible()
-  const p = (await owner.post('/client/v1/projects', { name: 'Cross-client knowledge' })).body.project
-  const d = (await owner.post('/client/v1/documents', { title: 'Shared cross-client source', body: '# Evidence\nOriginal source.' })).body.document
+  const p = (await owner.post<ClientContract.ProjectResult>('/client/v1/projects', { name: 'Cross-client knowledge' })).body.project
+  const d = (await owner.post<ClientContract.DocumentResult>('/client/v1/documents', { title: 'Shared cross-client source', body: '# Evidence\nOriginal source.' })).body.document
   const bot = await createAgent(owner, 'Cross-client curator')
   const mcp = await connectMcp(app.url, bot.token)
   const desktop = await DesktopProbe.start()
@@ -198,12 +201,12 @@ test('knowledge curation, context and revision-safe reads agree across Web CLI D
     await approveInBrowser(page, code)
     expect((await login.done).code).toBe(0)
     await desktop.send({ cmd: 'add_profile', name: 'knowledge', server: app.url })
-    const start = await desktop.send({ cmd: 'login', profile: 'knowledge' })
+    const start = await desktop.send<LoginStarted>({ cmd: 'login', profile: 'knowledge' })
     await approveInBrowser(page, start.userCode)
     await desktop.waitFor((e) => e.event === 'alice://auth' && e.payload.status === 'signed_in')
     await desktop.send({ cmd: 'subscribe' })
     await desktop.waitFor((e) => e.event === 'alice://events' && e.payload.type === 'ready')
-    const t = (await mcp.ok('create_knowledge_topic', { projectId: p.id, name: 'Read first', mutationId: crypto.randomUUID() })).topic
+    const t = (await mcp.ok<Contract.KnowledgeTopicResult>('create_knowledge_topic', { projectId: p.id, name: 'Read first', mutationId: crypto.randomUUID() })).topic
     const add = await alice(home, ['--workspace', 'knowledge', 'knowledge', 'member', 'put', t.id, d.id, '--revision', '1', '--mutation-id', crypto.randomUUID(), '--json'])
     expect(add.code, add.stderr).toBe(0)
     await desktop.waitFor((e) => e.event === 'alice://events' && e.payload.type === 'invalidate' && e.payload.data.id === p.id && e.payload.data.mutation === 'knowledge.document.put')
@@ -211,16 +214,16 @@ test('knowledge curation, context and revision-safe reads agree across Web CLI D
     const viaWeb = await web(page, endpoint)
     const viaCli = JSON.parse((await alice(home, ['--workspace', 'knowledge', 'knowledge', 'context', '--project', p.id, '--json'])).stdout)
     const viaDesktop = (await desktop.request('GET', endpoint)).data
-    const viaMcp = await mcp.ok('get_knowledge_context', { projectId: p.id })
+    const viaMcp = await mcp.ok<Contract.KnowledgeContext>('get_knowledge_context', { projectId: p.id })
     expect(viaCli).toEqual(viaWeb)
     expect(viaDesktop).toEqual(viaWeb)
     expect(viaMcp).toEqual(viaWeb)
     expect(viaWeb.candidates.items[0].document).toMatchObject({ id: d.id, revision: 1, status: 'unreviewed' })
     await page.goto(`${app.url}/projects/${p.id}?tab=knowledge`)
     await expect(page.getByRole('heading', { name: 'Read first', exact: true })).toBeVisible()
-    await mcp.ok('update_document', { id: d.id, body: '# Evidence\nChanged source.' })
-    expect((await mcp.call('get_document', { id: d.id, expectedRevision: 1 })).isError).toBe(true)
-    const stale = await desktop.send({ cmd: 'request', method: 'GET', path: `/documents/${d.id}/content`, query: { expectedRevision: '1' } })
+    await mcp.ok<ClientContract.DocumentResult>('update_document', { id: d.id, body: '# Evidence\nChanged source.' })
+    expect((await mcp.call<Contract.DocumentContent & { document: Contract.DocumentDetail }>('get_document', { id: d.id, expectedRevision: 1 })).isError).toBe(true)
+    const stale = await desktop.send<{ status: number; data: unknown }>({ cmd: 'request', method: 'GET', path: `/documents/${d.id}/content`, query: { expectedRevision: '1' } })
     expect(stale.status).toBe(409)
     expect((await alice(home, ['--workspace', 'knowledge', 'document', 'content', d.id, '--revision', '1'])).code).toBe(4)
     const preview = (await desktop.request('GET', `/documents/${d.id}/preview`)).data

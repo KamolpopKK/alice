@@ -1,3 +1,4 @@
+import type { StageBinding } from '../helpers/demo-types'
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -66,7 +67,7 @@ describe('demo production boundaries', () => {
 
 // @ts-expect-error standalone distributable
 import { prepareStage, manifestHash } from '../../skill/alice-demo/demo-core.mjs'
-const visualManifest = (): any => ({ ...manifest(), version: 2, purpose: 'sample',
+const visualManifest = () => ({ ...manifest(), version: 2, purpose: 'sample',
   visual: { key: 'editorial', palette: { background: '#fff8ef', foreground: '#282520', accent: '#ad521e' }, typography: { family: 'DemoThai' }, layout: 'editorial', motion: 'reveal', dependencies: [] },
   review: { mode: 'video5', sceneId: 'intro', start: 0 }, render: { seed: 7, localTime: true, toolVersions: { chromium: 'fixture' } },
   scenes: manifest().scenes.map((s) => ({ ...s, dependencies: [] })) })
@@ -87,7 +88,7 @@ describe('v2 source-bound visual stages', () => {
     const readSource = async () => m.source
     await expect(prepareStage(root, m, { readSource })).rejects.toMatchObject({ code: 'APPROVAL_REQUIRED' })
     await expect(prepareStage(root, m, { readSource, authorize: async () => true })).rejects.toMatchObject({ code: 'APPROVAL_REQUIRED' })
-    const authorize = async (binding: any) => ({ stage: binding.stage, sourceHash: binding.source.hash, inputHash: binding.inputHash, reference: 'controlled fixture; simulated consent' })
+    const authorize = async (binding: StageBinding) => ({ stage: binding.stage, sourceHash: binding.source.hash, inputHash: binding.inputHash, reference: 'controlled fixture; simulated consent' })
     const guard = await prepareStage(root, m, { readSource, authorize })
     await guard()
     await expect(prepareStage(root, m, { readSource, authorize }, 'production')).rejects.toMatchObject({ code: 'WRONG_PURPOSE' })
@@ -95,13 +96,13 @@ describe('v2 source-bound visual stages', () => {
     // A sample authorization, even with a renamed manifest, cannot satisfy full production.
     await expect(prepareStage(root, production, { readSource, authorize: async () => ({ stage: 'sample', sourceHash: m.source.hash, inputHash: manifestHash(m), reference: 'sample only' }) })).rejects.toMatchObject({ code: 'APPROVAL_REQUIRED' })
     await expect(prepareStage(root, production, { readSource, authorize })).rejects.toMatchObject({ code: 'APPROVAL_REQUIRED' })
-    await expect(prepareStage(root, production, { readSource, authorize: async (b: any) => ({ ...await authorize(b), reviewedArtifactHash: production.review.artifactHash }) })).resolves.toBeTypeOf('function')
+    await expect(prepareStage(root, production, { readSource, authorize: async (b: StageBinding) => ({ ...await authorize(b), reviewedArtifactHash: production.review.artifactHash }) })).resolves.toBeTypeOf('function')
   })
 
   it('fails unreadable/edited source and detects changed inputs before publication', async () => {
     const root = testDir('visual-source-'), m = visualManifest()
     writeJson(root, 'source.json', m.source)
-    const authorize = async (b: any) => ({ stage: b.stage, sourceHash: b.source.hash, inputHash: b.inputHash, reference: 'fixture consent' })
+    const authorize = async (b: StageBinding) => ({ stage: b.stage, sourceHash: b.source.hash, inputHash: b.inputHash, reference: 'fixture consent' })
     await expect(prepareStage(root, m, { readSource: async () => { throw new Error('unavailable') }, authorize })).rejects.toThrow('unavailable')
     let fresh = m.source
     const guard = await prepareStage(root, m, { readSource: async () => fresh, authorize })

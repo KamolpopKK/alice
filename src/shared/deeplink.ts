@@ -48,7 +48,7 @@ function validate(link: DeepLink): DeepLink {
  */
 export function parseDeepLink(raw: string): DeepLink {
   if (typeof raw !== 'string' || raw.length === 0 || raw.length > MAX_LENGTH) throw new DeepLinkError('Link is empty or too long')
-  if (/[\s\u0000-\u001f\\]/.test(raw)) throw new DeepLinkError('Link contains invalid characters')
+  if (/[\s\\]/.test(raw) || Array.from(raw).some((char) => char.charCodeAt(0) < 32)) throw new DeepLinkError('Link contains invalid characters')
   let url: URL
   try {
     url = new URL(raw)

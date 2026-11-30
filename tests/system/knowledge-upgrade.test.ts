@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import path from 'node:path'
 import fs from 'node:fs'
 import Database from 'better-sqlite3'
@@ -15,10 +17,10 @@ afterAll(stopLocalDaemons)
 it('prepares legacy current bodies before Remote readiness without source/history/review edits', async () => {
   const first = await startApp()
   const owner = await bootstrapOwner(first)
-  const doc = (await owner.post('/api/documents', { title: 'Legacy reviewed source', body: '[Old reference](/documents/doc_legacy_target)' })).body.document
-  await owner.post(`/api/documents/${doc.id}/review`, { expectedRevision: 1 })
-  const original = (await owner.get(`/api/documents/${doc.id}`)).body.document
-  const revisions = (await owner.get(`/api/documents/${doc.id}/revisions`)).body
+  const doc = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Legacy reviewed source', body: '[Old reference](/documents/doc_legacy_target)' })).body.document
+  await owner.post<ClientContract.DocumentResult>(`/api/documents/${doc.id}/review`, { expectedRevision: 1 })
+  const original = (await owner.get<{ document: Contract.DocumentDetail }>(`/api/documents/${doc.id}`)).body.document
+  const revisions = (await owner.get<Contract.Page<Contract.DocumentRevision>>(`/api/documents/${doc.id}/revisions`)).body
   await first.stop()
   const db = new Database(path.join(first.dataDir, 'alice.db'))
   db.exec('DELETE FROM document_inline_links; DELETE FROM document_link_index_state')
@@ -41,7 +43,7 @@ it('prepares legacy current bodies before Remote readiness without source/histor
 it('interrupted batches resume only unfinished projections; parser failures stay visible', async () => {
   const first = await startApp()
   const owner = await bootstrapOwner(first)
-  const doc = (await owner.post('/api/documents', { title: 'Seed', body: '[Ref](/documents/doc_seed_target)' })).body.document
+  const doc = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Seed', body: '[Ref](/documents/doc_seed_target)' })).body.document
   await first.stop()
   const db = new Database(path.join(first.dataDir, 'alice.db'))
   try {
@@ -77,7 +79,7 @@ it('Local startup fails closed with a recovery record, then resumes before publi
   const start = (extra = {}) => ensureDaemon(home, workspace, { env: localEnv(home, extra), command: SERVER_COMMAND })
   const first = await start()
   const token = storedCapability(home, workspace.id)!
-  const doc = (await call(first.baseUrl, '/client/v1/documents', { token, body: { title: 'Local legacy', body: '[Target](/documents/doc_local_target)' } })).data.document
+  const doc = (await call<ClientContract.DocumentResult>(first.baseUrl, '/client/v1/documents', { token, body: { title: 'Local legacy', body: '[Target](/documents/doc_local_target)' } })).data.document
   await call(first.baseUrl, '/local/v1/shutdown', { token, body: {} })
   await waitFor(() => !isProcessAlive(first.locator.pid))
   const db = new Database(paths.db)
@@ -87,7 +89,7 @@ it('Local startup fails closed with a recovery record, then resumes before publi
   expect(fs.existsSync(paths.locator)).toBe(false)
   expect(JSON.parse(fs.readFileSync(path.join(paths.dir, 'recovery.json'), 'utf8')).message).toContain('parser failure')
   const next = await start()
-  expect((await call(next.baseUrl, `/client/v1/documents/${doc.id}`, { token })).data.document.body).toBe('[Target](/documents/doc_local_target)')
+  expect((await call<{ document: Contract.DocumentDetail }>(next.baseUrl, `/client/v1/documents/${doc.id}`, { token })).data.document.body).toBe('[Target](/documents/doc_local_target)')
   const check = new Database(paths.db)
   try { expect(documentLinksReady(check)).toBe(true) } finally { check.close() }
   expect(fs.existsSync(path.join(paths.dir, 'recovery.json'))).toBe(false)

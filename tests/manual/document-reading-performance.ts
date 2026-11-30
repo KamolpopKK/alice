@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 // วัดความเร็วของ focus reader, preview แบบขยาย, draft reader และตัวดู Mermaid บน production build
 // usage: npm run build && node --import tsx tests/manual/document-reading-performance.ts
 // ทุกเวลาวัดใน browser (event.timeStamp / performance.now ถึงเฟรมที่วาดแล้ว) ไม่ใช้เวลารอบคำสั่งของ Playwright
@@ -272,9 +274,9 @@ async function main() {
   try {
     const body = readingFixture()
     if (body.length > READING_LIMIT) throw new Error('fixture over the document limit')
-    const target = (await owner.post(`${V1}/documents`, { title: 'Reading fixture', body })).body.document
-    const source = (await owner.post(`${V1}/documents`, { title: 'Reading source', body: `[Reading fixture](/documents/${target.id}#wide-table)` })).body.document
-    const before = (await owner.get(`${V1}/documents/${target.id}`)).body.document
+    const target = (await owner.post<ClientContract.DocumentResult>(`${V1}/documents`, { title: 'Reading fixture', body })).body.document
+    const source = (await owner.post<ClientContract.DocumentResult>(`${V1}/documents`, { title: 'Reading source', body: `[Reading fixture](/documents/${target.id}#wide-table)` })).body.document
+    const before = (await owner.get<{ document: Contract.DocumentDetail }>(`${V1}/documents/${target.id}`)).body.document
 
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
     await context.addInitScript({ content: 'window.__name = (f) => f' })
@@ -288,7 +290,7 @@ async function main() {
     const expanded = await measureExpanded(page, app.url, source.id, target.id)
     const viewer = await measureViewer(page, app.url, target.id)
     const draft = await measureDraft(page, app.url, target.id)
-    const after = (await owner.get(`${V1}/documents/${target.id}`)).body.document
+    const after = (await owner.get<{ document: Contract.DocumentDetail }>(`${V1}/documents/${target.id}`)).body.document
 
     const checks = {
       savedReader: saved.coldReadyMs <= BUDGET.readerReadyMs && saved.warmReady.maxMs <= BUDGET.readerReadyMs,

@@ -30,7 +30,7 @@ function move(from: string, to: string): void {
 /** Moves `dir` to the OS Trash (macOS ~/.Trash, freedesktop Trash on Linux); elsewhere into `fallback`. */
 export function moveToTrash(dir: string, label: string, fallback: string, env: NodeJS.ProcessEnv = process.env): TrashResult {
   const home = env.HOME || os.homedir()
-  const safe = label.replace(/[/\\\u0000-\u001f]/g, '-').slice(0, 100) || 'Alice workspace'
+  const safe = Array.from(label, (char) => char.charCodeAt(0) < 32 || char === '/' || char === '\\' ? '-' : char).join('').slice(0, 100) || 'Alice workspace'
   if (process.platform === 'darwin') {
     const trash = env.ALICE_TRASH_DIR || path.join(home, '.Trash')
     fs.mkdirSync(trash, { recursive: true })

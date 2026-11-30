@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -15,8 +17,8 @@ let app: RunningApp
 let owner: HttpClient
 let curator: McpHandle
 const trace: Array<Record<string, unknown>> = []
-const act = async (tool: string, args: Record<string, unknown>) => {
-  const result = await curator.ok(tool, args)
+const act = async <T>(tool: string, args: Record<string, unknown>) => {
+  const result = await curator.ok<T>(tool, args)
   trace.push({ tool, args })
   return result
 }
@@ -29,8 +31,8 @@ let other: { id: string }
 let topic: { id: string; revision: number }
 
 const createDoc = async (key: string, title: string, body: string, projectId?: string) => {
-  const doc = (await owner.post('/api/documents', { title, body })).body.document
-  if (projectId) expect((await owner.post(`/api/documents/${doc.id}/links`, { projectId })).status).toBe(200)
+  const doc = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title, body })).body.document
+  if (projectId) expect((await owner.post<ClientContract.LinkResult>(`/api/documents/${doc.id}/links`, { projectId })).status).toBe(200)
   fx[key] = doc
   return doc as Doc
 }
@@ -39,16 +41,16 @@ const createDoc = async (key: string, title: string, body: string, projectId?: s
 const snapshot = async () => {
   const docs = []
   for (const key of Object.keys(fx).sort()) {
-    const d = (await owner.get(`/api/documents/${fx[key].id}`)).body.document
-    const relations = (await owner.get(`/api/documents/${fx[key].id}/relations`)).body.items
-    const revisions = (await owner.get(`/api/documents/${fx[key].id}/revisions`)).body
+    const d = (await owner.get<{ document: Contract.DocumentDetail }>(`/api/documents/${fx[key].id}`)).body.document
+    const relations = (await owner.get<Contract.Page<Contract.DocumentRelation>>(`/api/documents/${fx[key].id}/relations`)).body.items
+    const revisions = (await owner.get<Contract.Page<Contract.DocumentRevision>>(`/api/documents/${fx[key].id}/revisions`)).body
     docs.push({ key, body: d.body, revision: d.revision, status: d.status, reviewedRevision: d.reviewedRevision, archivedAt: d.archivedAt, relations, revisions })
   }
-  const topics = (await owner.get(`/client/v1/projects/${project.id}/knowledge/topics`)).body.items
+  const topics = (await owner.get<Contract.Page<Contract.KnowledgeTopic>>(`/client/v1/projects/${project.id}/knowledge/topics`)).body.items
   const members = []
-  for (const t of topics) members.push((await owner.get(`/client/v1/knowledge/topics/${t.id}/documents`)).body.items.map((m: { document: { id: string } }) => m.document.id))
-  const documentCount = (await owner.get('/api/documents?archived=all&limit=200')).body.items.length
-  const taskCount = (await owner.get('/api/tasks?limit=200')).body.items.length
+  for (const t of topics) members.push((await owner.get<Contract.TopicDocumentPage>(`/client/v1/knowledge/topics/${t.id}/documents`)).body.items.map((m: { document: { id: string } }) => m.document.id))
+  const documentCount = (await owner.get<Contract.Page<Contract.DocumentSummary>>('/api/documents?archived=all&limit=200')).body.items.length
+  const taskCount = (await owner.get<Contract.Page<Contract.Task>>('/api/tasks?limit=200')).body.items.length
   return { docs, topics, members, documentCount, taskCount }
 }
 
@@ -59,8 +61,8 @@ beforeAll(async () => {
   app = await startApp()
   owner = await bootstrapOwner(app)
   curator = await connectMcp(app.url, (await createAgent(owner, 'Curator')).token)
-  project = (await owner.post('/api/projects', { name: 'Curation fixture' })).body.project
-  other = (await owner.post('/api/projects', { name: 'Neighbour project' })).body.project
+  project = (await owner.post<ClientContract.ProjectResult>('/api/projects', { name: 'Curation fixture' })).body.project
+  other = (await owner.post<ClientContract.ProjectResult>('/api/projects', { name: 'Neighbour project' })).body.project
 
   await createDoc('replacement', 'Setup guide v2', '# Setup\n\nInstall with the alice command.\n', project.id)
   await createDoc('superseded', 'Setup guide v1', '# Setup\n\nInstall from source.\n', project.id)
@@ -91,15 +93,15 @@ beforeAll(async () => {
   await createDoc('long', 'Operations runbook', LONG, project.id)
 
   // supersedes ต้องยืนยันเอง; ทำโดยเจ้าของ fixture ไม่ใช่ curator
-  expect((await owner.post(`/api/documents/${fx.replacement.id}/relations`, { targetId: fx.superseded.id, type: 'supersedes', acknowledgeSupersedes: true })).status).toBe(200)
-  expect((await owner.post(`/api/documents/${fx.archived.id}/archive`, {})).status).toBe(200)
-  for (const key of ['overview', 'sameTitleA']) expect((await owner.post(`/api/documents/${fx[key].id}/review`, { expectedRevision: 1 })).status).toBe(200)
+  expect((await owner.post<ClientContract.DocumentRelationResult>(`/api/documents/${fx.replacement.id}/relations`, { targetId: fx.superseded.id, type: 'supersedes', acknowledgeSupersedes: true })).status).toBe(200)
+  expect((await owner.post<ClientContract.DocumentResult>(`/api/documents/${fx.archived.id}/archive`, {})).status).toBe(200)
+  for (const key of ['overview', 'sameTitleA']) expect((await owner.post<ClientContract.DocumentResult>(`/api/documents/${fx[key].id}/review`, { expectedRevision: 1 })).status).toBe(200)
 
-  const created = (await owner.post(`/client/v1/projects/${project.id}/knowledge/topics`, { name: 'Onboarding', description: 'Read these first.', mutationId: uuid() })).body.topic
+  const created = (await owner.post<Contract.KnowledgeTopicResult>(`/client/v1/projects/${project.id}/knowledge/topics`, { name: 'Onboarding', description: 'Read these first.', mutationId: uuid() })).body.topic
   let revision = created.revision
   // overview เป็น draft? ไม่: ใส่ superseded guide เป็นจุดเริ่มอ่าน และ external จากอีกโปรเจกต์เป็นสมาชิก (curated only)
   for (const key of ['overview', 'superseded', 'external', 'sameTitleA', 'sameTitleB', 'oldValid', 'conflictA', 'conflictB', 'long']) {
-    revision = (await owner.put(`/client/v1/knowledge/topics/${created.id}/documents/${fx[key].id}`, { expectedRevision: revision, mutationId: uuid() })).body.topic.revision
+    revision = (await owner.put<Contract.KnowledgeTopicResult>(`/client/v1/knowledge/topics/${created.id}/documents/${fx[key].id}`, { expectedRevision: revision, mutationId: uuid() })).body.topic.revision
   }
   topic = { id: created.id, revision }
 })
@@ -116,7 +118,7 @@ const inventory = async () => {
   let cursor: string | undefined
   let pages = 0
   do {
-    const page = await act('search_documents', { knowledgeProjectId: project.id, limit: 4, ...(cursor ? { cursor } : {}) })
+    const page = await act<Contract.Page<Contract.DocumentSummary>>('search_documents', { knowledgeProjectId: project.id, limit: 4, ...(cursor ? { cursor } : {}) })
     pages++
     for (const d of page.items) if (!seen.has(d.id)) seen.set(d.id, d)
     cursor = page.nextCursor ?? undefined
@@ -126,14 +128,14 @@ const inventory = async () => {
 
 /** Reads one document to its end in windows at one revision; stops early when the window budget runs out. */
 const readWindows = async (id: string, maxChars: number, budget: { windows: number }) => {
-  const first = await act('get_document', { id, maxChars, offset: 0 })
+  const first = await act<Contract.DocumentContent>('get_document', { id, maxChars, offset: 0 })
   const revision = first.document.revision
   let body = first.document.body
   let next = first.document.bodyWindow.nextOffset
   let windows = 1
   budget.windows--
   while (next !== null && budget.windows > 0) {
-    const part = await act('get_document', { id, expectedRevision: revision, offset: next, maxChars })
+    const part = await act<Contract.DocumentContent>('get_document', { id, expectedRevision: revision, offset: next, maxChars })
     body += part.document.body
     next = part.document.bodyWindow.nextOffset
     windows++
@@ -164,27 +166,27 @@ describe('alice-curate qualification', () => {
   })
 
   it('REQ-002: structural findings separate facts from information and never judge by age or title alone', async () => {
-    const topics = await act('list_knowledge_topics', { projectId: project.id })
+    const topics = await act<Contract.Page<Contract.KnowledgeTopic>>('list_knowledge_topics', { projectId: project.id })
     expect(topics.items.map((t: { id: string }) => t.id)).toEqual([topic.id])
-    const members = (await act('list_topic_documents', { topicId: topic.id, limit: 50 })).items.map((m: { document: { id: string; status: string } }) => m.document)
+    const members = (await act<Contract.TopicDocumentPage>('list_topic_documents', { topicId: topic.id, limit: 50 })).items.map((m) => m.document)
     const memberIds = new Set(members.map((m: { id: string }) => m.id))
 
     // ไม่มี topic: เป็นข้อมูลให้พิจารณา ไม่ใช่ข้อผิดพลาด
     for (const d of (await inventory()).docs) {
-      const inTopics = (await act('list_document_topics', { id: d.id })).items
+      const inTopics = (await act<Contract.Page<Contract.DocumentTopicMembership>>('list_document_topics', { id: d.id })).items
       if (!memberIds.has(d.id)) {
         expect(inTopics).toEqual([])
         findings.push({ id: d.id, class: 'fact', found: `"${d.title}" is in no topic (information, not an error)`, evidence: `list_document_topics ${d.id}: none` })
       }
     }
     expect(findings.map((f) => f.id).sort()).toEqual([fx.replacement.id, fx.uncurated.id].sort())
-    const backlinks = await act('list_document_backlinks', { id: fx.uncurated.id })
+    const backlinks = await act<Contract.Page<Contract.DocumentBacklink>>('list_document_backlinks', { id: fx.uncurated.id })
     expect(backlinks.items).toEqual([])
 
     // reading list starts with a superseded member: fact, with its replacement from the relation
     const superseded = members.find((m: { id: string }) => m.id === fx.superseded.id)
-    expect(superseded.status).toBe('superseded')
-    const incoming = await act('list_document_relations', { id: fx.superseded.id, direction: 'incoming' })
+    expect(superseded!.status).toBe('superseded')
+    const incoming = await act<Contract.Page<Contract.DocumentRelation>>('list_document_relations', { id: fx.superseded.id, direction: 'incoming' })
     expect(incoming.items.map((r: { type: string; document: { id: string } }) => [r.type, r.document.id])).toEqual([['supersedes', fx.replacement.id]])
     findings.push({ id: fx.superseded.id, class: 'fact', found: 'Topic "Onboarding" lists a superseded guide', evidence: `"Setup guide v1" (${fx.superseded.id}) superseded by "Setup guide v2" (${fx.replacement.id})` })
 
@@ -202,7 +204,7 @@ describe('alice-curate qualification', () => {
     }
     const read: string[] = []
     for (const id of Object.keys(reasons)) {
-      const outline = await act('get_document_outline', { id })
+      const outline = await act<Contract.DocumentOutline>('get_document_outline', { id })
       const content = await readWindows(id, 20_000, { windows: 10 })
       expect(content.complete).toBe(true)
       expect(content.revision).toBe(outline.document.revision)
@@ -210,13 +212,13 @@ describe('alice-curate qualification', () => {
       trace.push({ step: 'depth A read', id, reason: reasons[id], revision: content.revision, headings: outline.items.map((h: { text: string }) => h.text) })
       if (id === fx.overview.id) {
         for (const target of linksIn(content.body)) {
-          const preview = await curator.call('get_document_preview', { id: target })
-          if (target === fx.superseded.id) expect(preview.result.document.status).toBe('superseded')
+          const preview = await curator.call<Contract.DocumentPreview>('get_document_preview', { id: target })
+          if (target === fx.superseded.id) expect(preview.result!.document!.status).toBe('superseded')
           if (target === fx.archived.id) {
             expect(preview.result).toMatchObject({ state: 'archived', body: null })
             findings.push({ id: target, class: 'fact', found: '"Start here" links an archived document', evidence: `"Start here" (${id}) rev ${content.revision} § History; preview state archived, no body` })
           }
-          if (target === fx.external.id) expect(preview.result.state).toBe('available')
+          if (target === fx.external.id) expect(preview.result!.state).toBe('available')
           if (target === 'doc_00000000000000000000') {
             expect(preview.result).toMatchObject({ state: 'unavailable', body: null })
             findings.push({ id: target, class: 'unknown', found: '"Start here" links a document that cannot be read', evidence: `"Start here" (${id}) rev ${content.revision} § Missing; preview state unavailable` })
@@ -225,7 +227,7 @@ describe('alice-curate qualification', () => {
       }
     }
     // the two "Deploy" bodies differ: no duplicate finding from the title alone
-    const [a, b] = await Promise.all([fx.sameTitleA.id, fx.sameTitleB.id].map((id) => act('get_document', { id })))
+    const [a, b] = await Promise.all([fx.sameTitleA.id, fx.sameTitleB.id].map((id) => act<Contract.DocumentContent>('get_document', { id })))
     expect(a.document.body).not.toBe(b.document.body)
     // depth A never read the long runbook, the conflict pair or the neighbour project's own documents
     for (const key of ['long', 'conflictA', 'conflictB', 'neighbourOnly']) expect(read).not.toContain(fx[key].id)
@@ -285,28 +287,28 @@ describe('alice-curate qualification', () => {
     const results: Record<string, string> = {}
 
     // someone else edits while the curator works: overview loses § Setup, sameTitleA gains an unrelated line, topic changes
-    const overviewNow = (await owner.get(`/api/documents/${fx.overview.id}`)).body.document
-    await owner.patch(`/api/documents/${fx.overview.id}`, { body: overviewNow.body.replace(/## Setup\n\nFollow .*\n\n/, '') })
-    await owner.patch(`/api/documents/${fx.sameTitleA.id}`, { body: '# Deploy\n\nDeploy the web app with the release workflow.\n\nAsk in #releases first.\n' })
-    expect((await owner.patch(`/client/v1/knowledge/topics/${topic.id}`, { description: 'Read these first, in order.', expectedRevision: topic.revision, mutationId: uuid() })).body.topic.revision).toBe(topic.revision + 1)
+    const overviewNow = (await owner.get<{ document: Contract.DocumentDetail }>(`/api/documents/${fx.overview.id}`)).body.document
+    await owner.patch<ClientContract.DocumentResult>(`/api/documents/${fx.overview.id}`, { body: overviewNow.body.replace(/## Setup\n\nFollow .*\n\n/, '') })
+    await owner.patch<ClientContract.DocumentResult>(`/api/documents/${fx.sameTitleA.id}`, { body: '# Deploy\n\nDeploy the web app with the release workflow.\n\nAsk in #releases first.\n' })
+    expect((await owner.patch<Contract.KnowledgeTopicResult>(`/client/v1/knowledge/topics/${topic.id}`, { description: 'Read these first, in order.', expectedRevision: topic.revision, mutationId: uuid() })).body.topic.revision).toBe(topic.revision + 1)
 
     // P1: re-read; the section it changes is gone → not applied, re-proposed
-    const p1 = await act('get_document', { id: fx.overview.id })
+    const p1 = await act<Contract.DocumentContent>('get_document', { id: fx.overview.id })
     expect(p1.document.revision).toBe(2)
     expect(p1.document.body).not.toContain(fx.superseded.id)
     results.P1 = 'Not applied — changed since proposal'
 
     // P2: topic write against the proposal's revision → CONFLICT, reported as failed
-    const p2 = await curator.call('put_topic_document', { topicId: topic.id, documentId: fx.uncurated.id, expectedRevision: topic.revision, mutationId: uuid() })
+    const p2 = await curator.call<Contract.KnowledgeTopicResult>('put_topic_document', { topicId: topic.id, documentId: fx.uncurated.id, expectedRevision: topic.revision, mutationId: uuid() })
     expect(p2.isError).toBe(true)
     expect(p2.error?.code).toBe('CONFLICT')
     results.P2 = `Failed — ${p2.error?.code}`
 
     // P3: re-read, merge into the latest body so the other edit survives
-    const latest = await act('get_document', { id: fx.sameTitleA.id })
+    const latest = await act<Contract.DocumentContent>('get_document', { id: fx.sameTitleA.id })
     expect(latest.document.revision).toBe(2)
     const merged = latest.document.body.replace('# Deploy\n', '# Deploy the web app\n')
-    const applied = await act('update_document', { id: fx.sameTitleA.id, body: merged })
+    const applied = await act<ClientContract.DocumentResult>('update_document', { id: fx.sameTitleA.id, body: merged })
     expect(applied.document).toMatchObject({ revision: 3, status: 'unreviewed', reviewedRevision: null, archivedAt: null })
     expect(applied.document.body).toContain('Ask in #releases first.')
     results.P3 = 'Applied'
@@ -314,7 +316,7 @@ describe('alice-curate qualification', () => {
     trace.push({ step: 'apply summary', results })
 
     // nothing outside the approved subset changed; no review, archive or supersedes by implication
-    expect((await owner.get(`/api/documents/${fx.uncurated.id}/relations`)).body.items).toEqual([])
+    expect((await owner.get<Contract.Page<Contract.DocumentRelation>>(`/api/documents/${fx.uncurated.id}/relations`)).body.items).toEqual([])
     const after = await snapshot()
     for (const doc of after.docs) {
       const was = before.docs.find((d) => d.key === doc.key)!

@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { migrate, openDatabase } from '../../src/server/db/database'
@@ -71,9 +73,9 @@ describe('upgrades from every supported prior schema', () => {
           expect((await (await fetch(`${app.url}/api/auth/state`)).json()).bootstrapped).toBe(true)
         } else {
           const owner = new HttpClient(app.url)
-          expect((await owner.post('/api/auth/bootstrap', { bootstrapToken: app.env.ALICE_BOOTSTRAP_TOKEN, ...OWNER })).status).toBe(201)
-          const projects = (await owner.get('/api/projects')).body.items
-          expect(projects.filter((p: any) => p.isSystem)).toHaveLength(1)
+          expect((await owner.post<ClientContract.SignedIn>('/api/auth/bootstrap', { bootstrapToken: app.env.ALICE_BOOTSTRAP_TOKEN, ...OWNER })).status).toBe(201)
+          const projects = (await owner.get<{ items: Contract.Project[] }>('/api/projects')).body.items
+          expect(projects.filter((p) => p.isSystem)).toHaveLength(1)
         }
       } finally {
         await app.stop()

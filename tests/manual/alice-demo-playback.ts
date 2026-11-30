@@ -14,7 +14,7 @@ const browser = await loadPlaywright(path.join(root, 'html')).chromium.launch({ 
 const observations = []
 try {
   for (const mode of ['capture', 'html', 'mixed']) {
-    const output = events.findLast((e: any) => e.event === 'render-and-reproduce' && e.mode === mode)?.output
+    const output = events.findLast((e: { event: string; mode: string; output: string }) => e.event === 'render-and-reproduce' && e.mode === mode)?.output
     assert(output)
     const player = path.join(folder, `${mode}.html`)
     fs.writeFileSync(player, `<!doctype html><style>html,body{margin:0;background:#000}video{display:block;width:100vw;height:100vh;object-fit:contain}</style><video muted playsinline src="${pathToFileURL(output).href}"></video>`)

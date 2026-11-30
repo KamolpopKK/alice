@@ -1,3 +1,4 @@
+import type * as Contract from '../../src/shared/contracts'
 import fs from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import http from 'node:http'
@@ -13,7 +14,7 @@ import { alice, buildCli, cliHome, startAlice, type CliEnv } from '../helpers/cl
 async function cliLogin(home: CliEnv, approver: HttpClient, profile?: string) {
   const run = await startAlice(home, ['auth', 'login', '--no-browser', '--device-name', 'ci-box', ...(profile ? ['--profile', profile] : [])])
   const [, code] = await run.waitForStderr(/code ([A-Z]{4}-[A-Z]{4})/)
-  const approved = await approver.post('/client/v1/device/approve', { userCode: code })
+  const approved = await approver.post<{ session: Contract.ClientSessionInfo }>('/client/v1/device/approve', { userCode: code })
   expect(approved.status).toBe(200)
   return run.done
 }
@@ -239,7 +240,7 @@ describe('alice CLI against a real server', () => {
     expect(who.code).toBe(0)
     const me = JSON.parse(who.stdout)
     expect(me).toMatchObject({ profile: 'work', actor: { displayName: 'Mia Member', kind: 'human' }, session: { clientName: 'Alice CLI', deviceName: 'ci-box', current: true } })
-    const sessions = (await member.get('/client/v1/client-sessions')).body.items
+    const sessions = (await member.get<{ items: Contract.ClientSessionInfo[] }>('/client/v1/client-sessions')).body.items
     expect(sessions.some((s: { id: string; clientKind: string }) => s.id === me.session.id && s.clientKind === 'cli')).toBe(true)
 
     // activity ของการอนุมัติเป็นของคนที่อนุมัติ
@@ -266,8 +267,8 @@ describe('alice CLI against a real server', () => {
     const out = await alice(home, ['auth', 'logout'])
     expect(out.code).toBe(0)
     expect(out.stdout).toContain('Signed out of work')
-    const workRow = (await member.get('/client/v1/client-sessions?include=all')).body.items.find((s: { id: string }) => s.id === workSession)
-    expect(workRow.revokedAt).not.toBeNull()
+    const workRow = (await member.get<{ items: Contract.ClientSessionInfo[] }>('/client/v1/client-sessions?include=all')).body.items.find((s: { id: string }) => s.id === workSession)
+    expect(workRow!.revokedAt).not.toBeNull()
     const afterLogout = await alice(home, ['whoami'])
     expect(afterLogout.code).toBe(3)
     expect(afterLogout.stderr).toContain('alice auth login --profile work')
@@ -278,7 +279,7 @@ describe('alice CLI against a real server', () => {
 
     // owner revoke จากเว็บ → CLI ได้ exit 3 พร้อมคำแนะนำ และลบ credential ที่ใช้ไม่ได้แล้ว
     const adminSession = JSON.parse(adminWho.stdout).session.id
-    expect((await owner.post(`/client/v1/client-sessions/${adminSession}/revoke`)).status).toBe(200)
+    expect((await owner.post<{ session: Contract.ClientSessionInfo }>(`/client/v1/client-sessions/${adminSession}/revoke`)).status).toBe(200)
     const revoked = await alice(home, ['--profile', 'admin', 'whoami'])
     expect(revoked.code).toBe(3)
     expect(revoked.stderr).toContain('expired or was revoked')

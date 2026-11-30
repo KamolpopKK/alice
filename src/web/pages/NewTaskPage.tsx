@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import type { Task, TaskPriority, TaskStatus } from '../../shared/contracts'
+import type { TaskPriority, TaskStatus } from '../../shared/contracts'
 import { client } from '../api'
 import { LabelsInput } from '../components/LabelsInput'
 import { MarkdownEditor } from '../components/Markdown'

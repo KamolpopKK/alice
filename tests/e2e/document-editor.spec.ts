@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { expect, signIn, test } from './fixtures'
@@ -51,7 +53,7 @@ test('people format a new document in rich text and it is saved as Markdown', as
   await page.getByRole('button', { name: 'Create document' }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'Rich formatting' })).toBeVisible()
   const id = page.url().split('/').pop()!
-  const saved = (await owner.get(`/client/v1/documents/${id}`)).body.document.body as string
+  const saved = (await owner.get<{ document: Contract.DocumentDetail }>(`/client/v1/documents/${id}`)).body.document.body as string
   expect(saved).toContain('## Launch plan')
   expect(saved).toContain('**Owner** is ภาษาไทย 🎉')
   expect(saved).toContain('- [ ] DNS ready')
@@ -71,7 +73,7 @@ test('untouched Markdown, raw blocks and Mermaid survive rich editing and switch
     'See [the spec][spec].',
     '[spec]: https://example.com/spec',
   ].join('\n\n') + '\n'
-  const doc = (await owner.post('/client/v1/documents', { title: 'Mixed content', body: original })).body.document
+  const doc = (await owner.post<ClientContract.DocumentResult>('/client/v1/documents', { title: 'Mixed content', body: original })).body.document
   await signIn(page, app)
   await editDocument(page, app.url, doc.id)
 
@@ -98,7 +100,7 @@ test('untouched Markdown, raw blocks and Mermaid survive rich editing and switch
   await page.getByRole('radio', { name: 'Rich text' }).click()
   await expect(page.locator('.doc-raw-block')).toHaveCount(4)
   await page.getByRole('button', { name: 'Save changes' }).click()
-  await expect.poll(async () => (await owner.get(`/client/v1/documents/${doc.id}`)).body.document.body).toBe(expected)
+  await expect.poll(async () => (await owner.get<{ document: Contract.DocumentDetail }>(`/client/v1/documents/${doc.id}`)).body.document.body).toBe(expected)
 
   // "Edit in Markdown" เปิดโหมด source
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
@@ -108,7 +110,7 @@ test('untouched Markdown, raw blocks and Mermaid survive rich editing and switch
 })
 
 test('pasted or typed active content cannot run and unsafe links are refused', async ({ app, owner, page }) => {
-  const doc = (await owner.post('/client/v1/documents', { title: 'Paste target', body: 'Start\n' })).body.document
+  const doc = (await owner.post<ClientContract.DocumentResult>('/client/v1/documents', { title: 'Paste target', body: 'Start\n' })).body.document
   let dialogs = 0
   page.on('dialog', (d) => {
     dialogs++
@@ -137,15 +139,15 @@ test('pasted or typed active content cannot run and unsafe links are refused', a
   await page.getByRole('group', { name: 'Link' }).getByRole('button', { name: 'Cancel' }).click()
 
   await page.getByRole('button', { name: 'Save changes' }).click()
-  await expect.poll(async () => (await owner.get(`/client/v1/documents/${doc.id}`)).body.document.body).toContain('[good link](https://example.com/ok)')
-  const saved = (await owner.get(`/client/v1/documents/${doc.id}`)).body.document.body as string
+  await expect.poll(async () => (await owner.get<{ document: Contract.DocumentDetail }>(`/client/v1/documents/${doc.id}`)).body.document.body).toContain('[good link](https://example.com/ok)')
+  const saved = (await owner.get<{ document: Contract.DocumentDetail }>(`/client/v1/documents/${doc.id}`)).body.document.body as string
   expect(saved).not.toMatch(/javascript:|onerror|<script/i)
   expect(dialogs).toBe(0)
   expect(await page.evaluate(() => (window as { __pwned?: number }).__pwned)).toBeUndefined()
 })
 
 test('if the rich editor cannot load, the Markdown source still works', async ({ app, owner, page }) => {
-  const doc = (await owner.post('/client/v1/documents', { title: 'Fallback', body: 'Keep me\n' })).body.document
+  const doc = (await owner.post<ClientContract.DocumentResult>('/client/v1/documents', { title: 'Fallback', body: 'Keep me\n' })).body.document
   await page.route(/RichDocumentEditor-[\w-]+\.js$/, (route) => route.abort())
   await signIn(page, app)
   await page.goto(`${app.url}/documents/${doc.id}`)
@@ -155,12 +157,12 @@ test('if the rich editor cannot load, the Markdown source still works', async ({
   await expect(source).toHaveValue('Keep me\n')
   await source.fill('Keep me\n\nAdded in source.\n')
   await page.getByRole('button', { name: 'Save changes' }).click()
-  await expect.poll(async () => (await owner.get(`/client/v1/documents/${doc.id}`)).body.document.body).toBe('Keep me\n\nAdded in source.\n')
+  await expect.poll(async () => (await owner.get<{ document: Contract.DocumentDetail }>(`/client/v1/documents/${doc.id}`)).body.document.body).toBe('Keep me\n\nAdded in source.\n')
 })
 
 for (const theme of ['light', 'dark'] as const) {
   test(`the document editor passes axe, works by keyboard and fits 320 px (${theme})`, async ({ app, owner, page }) => {
-    const doc = (await owner.post('/client/v1/documents', { title: `Axe ${theme}`, body: '# Heading\n\n<!-- raw -->\n\n- [ ] item\n\n| a | b |\n|---|---|\n| 1 | 2 |\n' })).body.document
+    const doc = (await owner.post<ClientContract.DocumentResult>('/client/v1/documents', { title: `Axe ${theme}`, body: '# Heading\n\n<!-- raw -->\n\n- [ ] item\n\n| a | b |\n|---|---|\n| 1 | 2 |\n' })).body.document
     await page.addInitScript((t) => localStorage.setItem('alice.ui.theme', t), theme)
     await signIn(page, app)
     await editDocument(page, app.url, doc.id)
@@ -191,8 +193,8 @@ test('Read draft shows the latest unsaved text at once, keeps the same editor, m
     'Detail text.',
     '```mermaid\nflowchart LR\n  A[Draft] --> B[Read]\n```',
   ].join('\n\n') + '\n'
-  const created = (await owner.post('/client/v1/documents', { title: 'Draft reading', body: 'placeholder' })).body.document
-  const doc = (await owner.patch(`/client/v1/documents/${created.id}`, { body: original.replace('DOC', created.id) })).body.document
+  const created = (await owner.post<ClientContract.DocumentResult>('/client/v1/documents', { title: 'Draft reading', body: 'placeholder' })).body.document
+  const doc = (await owner.patch<ClientContract.DocumentResult>(`/client/v1/documents/${created.id}`, { body: original.replace('DOC', created.id) })).body.document
   const writes: string[] = []
   page.on('request', (r) => { if (r.method() !== 'GET' && r.url().includes('/documents')) writes.push(`${r.method()} ${r.url()}`) })
   await signIn(page, app)
@@ -256,16 +258,16 @@ test('Read draft shows the latest unsaved text at once, keeps the same editor, m
 
   // อ่านอย่างเดียวไม่บันทึก; Save ยังทำงานเดิม
   expect(writes).toEqual([])
-  expect((await owner.get(`/client/v1/documents/${doc.id}`)).body.document.revision).toBe(doc.revision)
+  expect((await owner.get<{ document: Contract.DocumentDetail }>(`/client/v1/documents/${doc.id}`)).body.document.revision).toBe(doc.revision)
   const expected = await source.inputValue()
   await page.getByRole('button', { name: 'Save changes' }).click()
-  await expect.poll(async () => (await owner.get(`/client/v1/documents/${doc.id}`)).body.document.body).toBe(expected)
+  await expect.poll(async () => (await owner.get<{ document: Contract.DocumentDetail }>(`/client/v1/documents/${doc.id}`)).body.document.body).toBe(expected)
   expect(expected).toContain('<div align="center">kept as written</div>')
 })
 
 test('Read draft reports a draft that cannot be converted and keeps the text', async ({ app, owner, page }) => {
   // ใกล้ขีดจำกัด 100,000 ตัวอักษร: พิมพ์เพิ่มแล้วแปลงไม่ได้
-  const doc = (await owner.post('/client/v1/documents', { title: 'Near the limit', body: 'x'.repeat(99_990) })).body.document
+  const doc = (await owner.post<ClientContract.DocumentResult>('/client/v1/documents', { title: 'Near the limit', body: 'x'.repeat(99_990) })).body.document
   await signIn(page, app)
   await editDocument(page, app.url, doc.id)
   await page.locator('.doc-editor-content p').first().click()
@@ -276,12 +278,12 @@ test('Read draft reports a draft that cannot be converted and keeps the text', a
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.locator('.doc-editor-content')).toContainText('more than fits')
   await expect(page.getByRole('radio', { name: 'Rich text' })).toHaveAttribute('aria-checked', 'true')
-  expect((await owner.get(`/client/v1/documents/${doc.id}`)).body.document.revision).toBe(doc.revision)
+  expect((await owner.get<{ document: Contract.DocumentDetail }>(`/client/v1/documents/${doc.id}`)).body.document.revision).toBe(doc.revision)
 })
 
 test('a link in the draft reader still asks before discarding unsaved changes', async ({ app, owner, page }) => {
-  const other = (await owner.post('/client/v1/documents', { title: 'Elsewhere', body: 'Other body.' })).body.document
-  const doc = (await owner.post('/client/v1/documents', { title: 'Guarded draft', body: `Go to [elsewhere](/documents/${other.id}).` })).body.document
+  const other = (await owner.post<ClientContract.DocumentResult>('/client/v1/documents', { title: 'Elsewhere', body: 'Other body.' })).body.document
+  const doc = (await owner.post<ClientContract.DocumentResult>('/client/v1/documents', { title: 'Guarded draft', body: `Go to [elsewhere](/documents/${other.id}).` })).body.document
   await signIn(page, app)
   await editDocument(page, app.url, doc.id)
   await page.getByLabel('Document title').fill('Guarded draft edited')

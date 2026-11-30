@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import AxeBuilder from '@axe-core/playwright'
 import { createAgent } from '../helpers/client'
 import { connectMcp } from '../helpers/mcp'
@@ -5,7 +7,7 @@ import { expect, goTo, signIn, test } from './fixtures'
 
 test('document created in the browser, edited and linked by an agent, restored in the browser @mobile', async ({ app, owner, page }) => {
   const agent = await createAgent(owner, 'Doc Writer')
-  const task = (await owner.post('/api/tasks', { title: 'Prepare launch checklist' })).body.task
+  const task = (await owner.post<ClientContract.TaskResult>('/api/tasks', { title: 'Prepare launch checklist' })).body.task
   await signIn(page, app)
 
   await goTo(page, 'Documents')
@@ -28,8 +30,8 @@ test('document created in the browser, edited and linked by an agent, restored i
 
   // agent แก้และลิงก์เอกสารผ่าน MCP ขณะหน้าเปิดอยู่ — หน้าเว็บต้องอัปเดตเองผ่าน SSE
   const mcp = await connectMcp(app.url, agent.token)
-  await mcp.ok('update_document', { id: docId, body: '- [x] DNS\n- [ ] Backups\n- [ ] Status page' })
-  await mcp.ok('link_document', { id: docId, taskId: task.id })
+  await mcp.ok<ClientContract.DocumentResult>('update_document', { id: docId, body: '- [x] DNS\n- [ ] Backups\n- [ ] Status page' })
+  await mcp.ok<ClientContract.LinkResult>('link_document', { id: docId, taskId: task.id })
   await expect(page.getByText('Status page')).toBeVisible()
   await expect(page.getByText('Revision 2')).toBeVisible()
   await expect(page.getByRole('link', { name: 'Prepare launch checklist' })).toBeVisible()
@@ -39,7 +41,7 @@ test('document created in the browser, edited and linked by an agent, restored i
   await page.route('**/client/v1/documents/*/review', async (route) => {
     if (!injected && route.request().method() === 'POST') {
       injected = true
-      await mcp.ok('update_document', { id: docId, body: '- [x] DNS\n- [ ] Backups\n- [ ] Status page\n- [ ] Conflict injected' })
+      await mcp.ok<ClientContract.DocumentResult>('update_document', { id: docId, body: '- [x] DNS\n- [ ] Backups\n- [ ] Status page\n- [ ] Conflict injected' })
     }
     await route.continue()
   })
@@ -84,11 +86,11 @@ test('document created in the browser, edited and linked by an agent, restored i
 
 test('document relationships require supersedes confirmation and remain navigable', async ({ app, owner, page }) => {
   const suffix = Date.now().toString(36)
-  const source = (await owner.post('/api/documents', { title: `New guide ${suffix}`, body: 'Use this version' })).body.document
-  const referenced = (await owner.post('/api/documents', { title: `Reference ${suffix}`, body: 'Reference material' })).body.document
-  const related = (await owner.post('/api/documents', { title: `Related ${suffix}`, body: 'Related material' })).body.document
-  const old = (await owner.post('/api/documents', { title: `Old guide ${suffix}`, body: 'Old version' })).body.document
-  await owner.post(`/api/documents/${old.id}/review`, { expectedRevision: 1, markCurrent: true })
+  const source = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: `New guide ${suffix}`, body: 'Use this version' })).body.document
+  const referenced = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: `Reference ${suffix}`, body: 'Reference material' })).body.document
+  const related = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: `Related ${suffix}`, body: 'Related material' })).body.document
+  const old = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: `Old guide ${suffix}`, body: 'Old version' })).body.document
+  await owner.post<ClientContract.DocumentResult>(`/api/documents/${old.id}/review`, { expectedRevision: 1, markCurrent: true })
   await signIn(page, app)
   await page.goto(`${app.url}/documents/${source.id}`)
 
@@ -117,7 +119,7 @@ test('document relationships require supersedes confirmation and remain navigabl
   await expect(confirmation).toContainText('marked Superseded')
   await expect(confirmation.getByRole('button', { name: 'Cancel' })).toBeFocused()
   await page.keyboard.press('Enter')
-  expect((await owner.get(`/api/documents/${source.id}/relations?direction=outgoing`)).body.items).toHaveLength(2)
+  expect((await owner.get<Contract.Page<Contract.DocumentRelation>>(`/api/documents/${source.id}/relations?direction=outgoing`)).body.items).toHaveLength(2)
 
   await relationDialog.getByRole('button', { name: 'Add relationship' }).focus()
   await page.keyboard.press('Enter')
@@ -126,7 +128,7 @@ test('document relationships require supersedes confirmation and remain navigabl
   await expect(confirmation.getByRole('button', { name: 'Confirm and mark superseded' })).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page.getByRole('link', { name: old.title })).toBeVisible()
-  expect((await owner.get(`/api/documents/${old.id}`)).body.document.status).toBe('superseded')
+  expect((await owner.get<{ document: Contract.DocumentDetail }>(`/api/documents/${old.id}`)).body.document.status).toBe('superseded')
 
   await page.getByRole('link', { name: old.title }).click()
   const incoming = page.getByRole('heading', { name: 'To this document' }).locator('..')

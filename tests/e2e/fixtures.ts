@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as PadContract from '../../src/shared/pads'
 import { test as base, expect, type Page } from '@playwright/test'
 import { startApp, type RunningApp } from '../helpers/app'
 import { HttpClient, OWNER, bootstrapOwner } from '../helpers/client'
@@ -10,9 +12,10 @@ interface Fixtures {
 }
 
 /** One fresh Alice server (and owner account) per test file worker. */
-export const test = base.extend<{}, Fixtures>({
+export const test = base.extend<Record<never, never>, Fixtures>({
   app: [
-    async ({}, use) => {
+    async ({ browserName }, use) => {
+      void browserName
       // server นี้ถูกใช้ร่วมกันหลาย spec ใน worker เดียว: เพิ่มเพดาน login ต่อนาที
       // (การจำกัด login พิสูจน์แยกไว้ใน tests/system/security.test.ts ด้วยค่า default)
       const app = await startApp({ env: { ALICE_AUTH_RATE_LIMIT: '1000' } })
@@ -58,7 +61,7 @@ export async function signOut(page: Page) {
  * page to settle and then for a pad id that did not exist before.
  */
 export async function openNewPad(page: Page, owner: HttpClient): Promise<string> {
-  const known = new Set(((await owner.get('/client/v1/pads?archived=all&limit=200')).body.items as Array<{ id: string }>).map((p) => p.id))
+  const known = new Set(((await owner.get<Contract.Page<PadContract.Pad>>('/client/v1/pads?archived=all&limit=200')).body.items as Array<{ id: string }>).map((p) => p.id))
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Task Pads' }).click()
   await expect(page).toHaveURL(/\/pads(\/pad_[0-9a-z]+)?$/)
   await page.waitForLoadState('networkidle')

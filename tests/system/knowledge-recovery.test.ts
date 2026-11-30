@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -17,14 +19,14 @@ it('round-trips authoritative curation/history/review, exports v3 without derive
   const app = await startApp()
   running.push(app)
   const owner = await bootstrapOwner(app)
-  const p = (await owner.post('/api/projects', { name: 'Recovery project' })).body.project
-  const target = (await owner.post('/api/documents', { title: 'Target', body: 'Source' })).body.document
-  const d = (await owner.post('/api/documents', { title: 'Reviewed source', body: `[target](/documents/${target.id})` })).body.document
-  await owner.patch(`/api/documents/${d.id}`, { title: 'Reviewed renamed source' })
-  await owner.post(`/api/documents/${d.id}/review`, { expectedRevision: 2 })
-  await owner.post(`/api/documents/${d.id}/relations`, { targetId: target.id, type: 'references' })
-  const t = (await owner.post(`/client/v1/projects/${p.id}/knowledge/topics`, { name: 'Start here', mutationId: randomUUID() })).body.topic
-  for (const [i, doc] of [d, target].entries()) await owner.put(`/client/v1/knowledge/topics/${t.id}/documents/${doc.id}`, { expectedRevision: i + 1, mutationId: randomUUID() })
+  const p = (await owner.post<ClientContract.ProjectResult>('/api/projects', { name: 'Recovery project' })).body.project
+  const target = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Target', body: 'Source' })).body.document
+  const d = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Reviewed source', body: `[target](/documents/${target.id})` })).body.document
+  await owner.patch<ClientContract.DocumentResult>(`/api/documents/${d.id}`, { title: 'Reviewed renamed source' })
+  await owner.post<ClientContract.DocumentResult>(`/api/documents/${d.id}/review`, { expectedRevision: 2 })
+  await owner.post<ClientContract.DocumentRelationResult>(`/api/documents/${d.id}/relations`, { targetId: target.id, type: 'references' })
+  const t = (await owner.post<Contract.KnowledgeTopicResult>(`/client/v1/projects/${p.id}/knowledge/topics`, { name: 'Start here', mutationId: randomUUID() })).body.topic
+  for (const [i, doc] of [d, target].entries()) await owner.put<Contract.KnowledgeTopicResult>(`/client/v1/knowledge/topics/${t.id}/documents/${doc.id}`, { expectedRevision: i + 1, mutationId: randomUUID() })
   const file = path.join(app.dataDir, 'alice.db')
   const tables = ['knowledge_topics', 'knowledge_topic_documents', 'documents', 'document_revisions', 'document_relations', 'project_documents']
   const snapshot = (db: ReturnType<typeof openDatabase>) => Object.fromEntries(tables.map((name) => [name, db.prepare(`SELECT * FROM ${name}`).all().sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))]))
@@ -36,15 +38,22 @@ it('round-trips authoritative curation/history/review, exports v3 without derive
   expect(manifest.counts).toMatchObject({ knowledge_topics: 1, knowledge_topic_documents: 2, document_inline_links: 1, document_link_index_state: 2 })
   const out = path.join(tempDataDir('knowledge-export'), 'export')
   exportWorkspace(file, out)
-  const exported = JSON.parse(fs.readFileSync(path.join(out, 'workspace.json'), 'utf8'))
+  const exported = JSON.parse(fs.readFileSync(path.join(out, 'workspace.json'), 'utf8')) as {
+    formatVersion: number
+    knowledgeTopics: unknown[]
+    knowledgeTopicDocuments: Array<{ documentId: string }>
+    documents: Array<{ id: string; markdown: string }>
+    documentInlineLinks?: unknown
+    documentLinkIndexState?: unknown
+  }
   expect(exported.formatVersion).toBe(3)
   expect(exported.knowledgeTopics).toMatchObject([{ id: t.id, revision: 3 }])
-  expect(exported.knowledgeTopicDocuments.map((x: any) => x.documentId)).toEqual([d.id, target.id])
+  expect(exported.knowledgeTopicDocuments.map((x) => x.documentId)).toEqual([d.id, target.id])
   expect(exported.documentInlineLinks).toBeUndefined()
   expect(exported.documentLinkIndexState).toBeUndefined()
   expect(Object.keys(exported)).not.toContain('idempotencyRecords')
   expect(JSON.stringify(exported)).not.toMatch(/password_hash|token_hash|refresh_token|plaintextToken/)
-  expect(fs.readFileSync(path.join(out, exported.documents.find((x: any) => x.id === d.id).markdown), 'utf8')).toContain(`[target](/documents/${target.id})`)
+  expect(fs.readFileSync(path.join(out, exported.documents.find((x) => x.id === d.id)!.markdown), 'utf8')).toContain(`[target](/documents/${target.id})`)
   const restoredDir = tempDataDir('knowledge-restored')
   restoreBackup(backup, restoredDir, { replaceExisting: false })
   const restored = openDatabase(path.join(restoredDir, 'alice.db'))

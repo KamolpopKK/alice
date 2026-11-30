@@ -25,10 +25,10 @@ tokens or passwords, does not claim tasks, and reports setup as incomplete when 
 
 | Prompt | Installs | Needs |
 |---|---|---|
-| Full setup | Alice Desktop, the `alice` command and the seven agent skills, working in a Local workspace | Mac with Apple Silicon |
+| Full setup | Alice Desktop, the `alice` command and the eight agent skills, working in a Local workspace | Mac with Apple Silicon |
 | App only | Alice Desktop | Mac with Apple Silicon, or Windows/Linux to join a team server |
 | `alice` command only | The command, for a Local workspace or a team server | Alice Desktop on the Mac, or a team server and Node.js 22+ |
-| Skills only | The seven agent skills; the board lives in the project's `.alice/` folder | Node.js 22+, any OS |
+| Skills only | The eight agent skills; the board lives in the project's `.alice/` folder | Node.js 22+, any OS |
 
 <details>
 <summary><b>Full setup</b> (Mac with Apple Silicon)</summary>
@@ -78,8 +78,8 @@ Steps:
    bundled skills and Local identity. Request write permission if needed. Do not
    configure a Remote server, MCP or tokens.
 6. Run `alice version`. Inspect the selected client's ~/.codex/skills or ~/.claude/skills:
-   alice, alice-think, alice-spec, alice-plan, alice-understand, alice-demo and alice-curate must each have SKILL.md,
-   PROJECT-FILES.md, DOCUMENT-KNOWLEDGE.md and OUTPUT-FORMATS.md; think, spec, plan, understand, demo and curate also need TEMPLATE.md; demo also needs its production helpers and scene template.
+   alice, alice-think, alice-spec, alice-plan, alice-understand, alice-demo, alice-curate and alice-setup must each have SKILL.md,
+   PROJECT-FILES.md, DOCUMENT-KNOWLEDGE.md and OUTPUT-FORMATS.md; think, spec, plan, understand, demo and curate also need TEMPLATE.md; setup needs GUIDE.md, TEMPLATE.md, PROFILE-TS-JS.md and VERIFICATION.md; demo also needs its production helpers and scene template.
    If the installed release bundles an older set, explain which skills are missing
    and that an updated release is needed. Do not repeatedly reinstall the same bundle
    or fetch unverified replacements. Do not report complete setup with missing files.
@@ -187,9 +187,9 @@ Repository: https://github.com/KamolpopKK/alice
 Prerequisites: Node.js 22 or newer, and Codex or Claude Code (the agent reading this).
 Any operating system.
 
-This installs only the seven skills: alice, alice-think, alice-spec, alice-plan,
-alice-understand, alice-demo and alice-curate. It does not install the app, the alice command or a Local runtime;
-without them the skills keep the board as Markdown in this project's .alice/ folder.
+This installs only the eight skills: alice, alice-think, alice-spec, alice-plan,
+alice-understand, alice-demo, alice-curate and alice-setup. It does not install the app, the alice command or a Local runtime;
+Without them, board workflows use Markdown in this project's .alice/ folder; alice-setup works without a board.
 Do not create .alice/ now, and do not claim tasks.
 
 Permissions: request access through your host's permission system (command approval in
@@ -209,9 +209,10 @@ Steps:
 4. Ask whether to install for me (default) or only for this repository, then run
    node ~/.local/share/alice/alice-cli.js install-skill --client <client>
    adding --scope project for this repository only.
-5. Check that alice, alice-think, alice-spec, alice-plan, alice-understand, alice-demo and alice-curate
+5. Check that alice, alice-think, alice-spec, alice-plan, alice-understand, alice-demo, alice-curate and alice-setup
    each have SKILL.md, PROJECT-FILES.md, DOCUMENT-KNOWLEDGE.md and OUTPUT-FORMATS.md, and that think,
-   spec, plan, understand, demo and curate also have TEMPLATE.md. Report any missing file as incomplete.
+   spec, plan, understand, demo and curate also have TEMPLATE.md. Setup also needs GUIDE.md, TEMPLATE.md,
+   PROFILE-TS-JS.md and VERIFICATION.md. Report any missing file as incomplete.
 6. Report where the skills are and their version, that
    `node ~/.local/share/alice/alice-cli.js import` can move the board into the app later,
    and tell me to start a new session so the skills load.
@@ -311,13 +312,15 @@ curl -fsSLo alice-cli.js https://github.com/KamolpopKK/alice/releases/latest/dow
 node alice-cli.js install-skill --client claude-code      # or: --client codex
 ```
 
-This installs the `alice`, `alice-plan`, `alice-think`, `alice-spec`, `alice-understand`, `alice-demo` and `alice-curate` skills for you. Add `--scope project` to put them in this
+This installs the `alice`, `alice-plan`, `alice-think`, `alice-spec`, `alice-understand`, `alice-demo`, `alice-curate` and `alice-setup` skills for you. Add `--scope project` to put them in this
 repository instead (`.claude/skills/` or `.codex/skills/`), so everyone who clones it gets them. Then ask
 your agent to think through needs (`alice-think`), design the technical solution (`alice-spec`), break
 agreed work into tasks (`alice-plan`), understand an existing system with reusable knowledge and a
 Mermaid System graph (`alice-understand`), inspect and tidy existing knowledge on request
 (`alice-curate`), or pick up a task (`alice`). It recommends the next skill when
-needed and asks before creating `.alice/`. Workflow and output templates: [agent guide](docs/agents.md).
+needed and asks before creating `.alice/`. Use `alice-setup` to prepare any project topic by topic;
+it needs no Alice board and applies changes only after final approval.
+Workflow and output templates: [agent guide](docs/agents.md).
 
 Keep `alice-cli.js` if you may want the app later: `node alice-cli.js import` brings the board into Alice.
 More: [project files](docs/project-files.md).

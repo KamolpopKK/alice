@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { Page, Task, TaskRef, TaskRelations } from '../../shared/contracts'
+import type { Task, TaskRef } from '../../shared/contracts'
 import { client } from '../api'
 import { STATUS_LABELS } from '../../shared/contracts'
 import { STATUS_TONE } from '../tasks/model'

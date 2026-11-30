@@ -1,3 +1,6 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as PadContract from '../../src/shared/pads'
+import type * as ClientContract from '../../src/client/client'
 import fs from 'node:fs'
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
@@ -25,7 +28,7 @@ async function paste(page: Page, text: string) {
 
 test('primary journey: private capture becomes authoritative shared work across Web, a second device, Client API and MCP', async ({ app, owner, page, browser }) => {
   test.setTimeout(120_000)
-  const existing = (await owner.post(`${V1}/tasks`, { title: 'Quarterly budget review' })).body.task
+  const existing = (await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: 'Quarterly budget review' })).body.task
   const agent = await createAgent(owner, 'Journey Agent')
   const nosy = await inviteHuman(owner, 'nosy2', 'Nosy Two')
 
@@ -60,22 +63,22 @@ test('primary journey: private capture becomes authoritative shared work across 
   await page.getByRole('dialog', { name: 'Paste multiple lines' }).getByRole('button', { name: 'Create 2 tasks' }).click()
 
   await expect
-    .poll(async () => ((await owner.get(`${V1}/pads/${padId}/blocks`)).body.items as any[]).map((b) => `${b.depth}:${b.type}:${b.task?.title ?? b.content.map((s: any) => (s.type === 'text' ? s.text : `@${s.taskId}`)).join('')}`), { timeout: 10_000 })
+    .poll(async () => ((await owner.get<PadContract.PadBlockPage>(`${V1}/pads/${padId}/blocks`)).body.items).map((b) => `${b.depth}:${b.type}:${b.task?.title ?? b.content.map((s) => (s.type === 'text' ? s.text : `@${s.taskId}`)).join('')}`), { timeout: 10_000 })
     .toEqual([
       '1:heading:Decisions',
-      `2:text:Pricing stays as quoted; see @${existing.id} `,
+      `2:text:Pricing stays as quoted; see @${existing.id}\u00a0`,
       '2:task:Send revised contract',
       '2:task:Book follow-up',
       '2:task:Share notes with legal',
     ])
 
   // งานจริงอยู่บน Board, Client API และ MCP ทันที
-  const contract = ((await owner.get(`${V1}/tasks?q=revised contract`)).body.items as any[])[0]
+  const contract = ((await owner.get<Contract.Page<Contract.Task>>(`${V1}/tasks?q=revised contract`)).body.items)[0]
   expect(contract).toMatchObject({ title: 'Send revised contract', description: 'Include the 3-year option', status: 'backlog', project: { name: 'Untitled' } })
   const mcp = await connectMcp(app.url, agent.token)
   try {
-    expect(JSON.stringify(await mcp.ok('list_tasks', {}))).toContain('Book follow-up')
-    await mcp.ok('update_task', { id: contract.id, status: 'ready' })
+    expect(JSON.stringify(await mcp.ok<Contract.Page<Contract.Task>>('list_tasks', {}))).toContain('Book follow-up')
+    await mcp.ok<ClientContract.TaskResult>('update_task', { id: contract.id, status: 'ready' })
   } finally {
     await mcp.close()
   }
@@ -85,7 +88,7 @@ test('primary journey: private capture becomes authoritative shared work across 
 
   // completion from the Pad; agent change visible in the Pad
   await page.getByRole('checkbox', { name: 'Complete: Book follow-up' }).click()
-  await expect.poll(async () => ((await owner.get(`${V1}/tasks?q=Book follow-up`)).body.items as any[])[0].status).toBe('done')
+  await expect.poll(async () => ((await owner.get<Contract.Page<Contract.Task>>(`${V1}/tasks?q=Book follow-up`)).body.items)[0].status).toBe('done')
 
   // second device of the same human sees the same Pad live
   const ctx = await browser.newContext()
@@ -106,28 +109,28 @@ test('primary journey: private capture becomes authoritative shared work across 
   await page.getByRole('button', { name: 'More pad options' }).click()
   await page.getByRole('menuitem', { name: 'Export my pads' }).click()
   const file = await (await download).path()
-  const exported = JSON.parse(fs.readFileSync(file!, 'utf8'))
-  const pad = exported.pads.find((p: any) => p.id === padId)
-  expect(pad.name).toBe('Customer call: Northwind')
-  expect(pad.blocks.filter((b: any) => b.taskId).length).toBe(3)
+  const exported = JSON.parse(fs.readFileSync(file!, 'utf8')) as PadContract.PadExport
+  const pad = exported.pads.find((p) => p.id === padId)
+  expect(pad!.name).toBe('Customer call: Northwind')
+  expect(pad!.blocks.filter((b) => b.taskId).length).toBe(3)
   expect(JSON.stringify(exported)).not.toContain('Include the 3-year option') // task records are referenced, not copied
 
   // privacy: another human and the agent cannot see any of it
-  expect((await nosy.get(`${V1}/pads/${padId}`)).status).toBe(404)
-  expect((await nosy.get(`${V1}/pad-search?q=quoted`)).body.items).toEqual([])
-  expect(JSON.stringify((await nosy.get(`${V1}/search?q=quoted`)).body.items)).toBe('[]')
+  expect((await nosy.get<{ pad: PadContract.Pad }>(`${V1}/pads/${padId}`)).status).toBe(404)
+  expect((await nosy.get<Contract.Page<PadContract.PadSearchResult>>(`${V1}/pad-search?q=quoted`)).body.items).toEqual([])
+  expect(JSON.stringify((await nosy.get<Contract.Page<Contract.SearchResult>>(`${V1}/search?q=quoted`)).body.items)).toBe('[]')
   await audit(page, 'journey end state')
 })
 
 test.describe('Task Pads accessibility, reflow, motion and compatibility', () => {
   for (const scheme of ['light', 'dark'] as const) {
     test(`core Task Pad surfaces pass WCAG 2.2 AA automated checks (${scheme})`, async ({ app, owner, browser }) => {
-      const existing = (await owner.post(`${V1}/tasks`, { title: `Mentionable ${scheme}` })).body.task
-      const pad = (await owner.post(`${V1}/pads`, { name: `A11y ${scheme}` })).body.pad
-      const h = (await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'heading', content: [{ type: 'text', text: 'Section' }] })).body.block
-      await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'text', parentId: h.id, content: [{ type: 'text', text: 'See ' }, { type: 'mention', taskId: existing.id }] })
-      const t = (await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'task', parentId: h.id, title: 'Accessible task' })).body.block
-      await owner.patch(`${V1}/pads/${pad.id}/blocks/${t.id}`, { description: 'Some context' })
+      const existing = (await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: `Mentionable ${scheme}` })).body.task
+      const pad = (await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name: `A11y ${scheme}` })).body.pad
+      const h = (await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'heading', content: [{ type: 'text', text: 'Section' }] })).body.block
+      await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'text', parentId: h.id, content: [{ type: 'text', text: 'See ' }, { type: 'mention', taskId: existing.id }] })
+      const t = (await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'task', parentId: h.id, title: 'Accessible task' })).body.block
+      await owner.patch<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks/${t.id}`, { description: 'Some context' })
       const ctx = await browser.newContext({ colorScheme: scheme, viewport: { width: 1280, height: 860 } })
       const page = await ctx.newPage()
       await signIn(page, app)
@@ -156,13 +159,13 @@ test.describe('Task Pads accessibility, reflow, motion and compatibility', () =>
   }
 
   test('reflows at 320 CSS px (400% zoom) without horizontal scrolling and respects reduced motion', async ({ app, owner, browser }) => {
-    const pad = (await owner.post(`${V1}/pads`, { name: 'A very long pad name that must wrap instead of scrolling sideways on tiny screens' })).body.pad
-    const h = (await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'heading', content: [{ type: 'text', text: 'Nested section' }] })).body.block
-    const h2 = (await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'heading', parentId: h.id, content: [{ type: 'text', text: 'Deeper' }] })).body.block
-    const h3 = (await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'text', parentId: h2.id, content: [{ type: 'text', text: 'Third level with a fairly long sentence that wraps' }] })).body.block
-    await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'task', parentId: h3.id, title: 'Fourth level task with a long title that must wrap nicely' })
+    const pad = (await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name: 'A very long pad name that must wrap instead of scrolling sideways on tiny screens' })).body.pad
+    const h = (await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'heading', content: [{ type: 'text', text: 'Nested section' }] })).body.block
+    const h2 = (await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'heading', parentId: h.id, content: [{ type: 'text', text: 'Deeper' }] })).body.block
+    const h3 = (await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'text', parentId: h2.id, content: [{ type: 'text', text: 'Third level with a fairly long sentence that wraps' }] })).body.block
+    await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'task', parentId: h3.id, title: 'Fourth level task with a long title that must wrap nicely' })
     // ตัวเลือกยาว ๆ ใน select ของค่าเริ่มต้น (ชื่อ agent ยาว) ต้องไม่ดันหน้ากว้างเกินจอ
-    await owner.post(`${V1}/agents`, { displayName: 'An agent with a really quite long display name' })
+    await owner.post<ClientContract.IssuedToken>(`${V1}/agents`, { displayName: 'An agent with a really quite long display name' })
     const ctx = await browser.newContext({ viewport: { width: 320, height: 640 }, reducedMotion: 'reduce' })
     const page = await ctx.newPage()
     await signIn(page, app)

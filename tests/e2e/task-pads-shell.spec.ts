@@ -1,3 +1,6 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as PadContract from '../../src/shared/pads'
+import type * as ClientContract from '../../src/client/client'
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { inviteHuman } from '../helpers/client'
@@ -76,13 +79,13 @@ test('New Pad opens a localized date-and-time pad ready for capture, and pads ca
 })
 
 test('pinned pads come first, recent pads sort by update, and defaults apply only to future tasks', async ({ app, owner, page }) => {
-  const older = (await owner.post(`${V1}/pads`, { name: 'Older pad' })).body.pad
-  const newer = (await owner.post(`${V1}/pads`, { name: 'Newer pad' })).body.pad
-  const pinned = (await owner.post(`${V1}/pads`, { name: 'Pinned pad' })).body.pad
-  await owner.patch(`${V1}/pads/${pinned.id}`, { pinned: true })
-  await owner.post(`${V1}/pads/${older.id}/blocks`, { type: 'text', content: text('fresh edit') })
-  const project = (await owner.post(`${V1}/projects`, { name: 'Defaults project' })).body.project
-  const before = (await owner.post(`${V1}/pads/${newer.id}/blocks`, { type: 'task', title: 'Before default' })).body.block.task
+  const older = (await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name: 'Older pad' })).body.pad
+  const newer = (await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name: 'Newer pad' })).body.pad
+  const pinned = (await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name: 'Pinned pad' })).body.pad
+  await owner.patch<{ pad: PadContract.Pad }>(`${V1}/pads/${pinned.id}`, { pinned: true })
+  await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${older.id}/blocks`, { type: 'text', content: text('fresh edit') })
+  const project = (await owner.post<ClientContract.ProjectResult>(`${V1}/projects`, { name: 'Defaults project' })).body.project
+  const before = (await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${newer.id}/blocks`, { type: 'task', title: 'Before default' })).body.block.task
 
   await signIn(page, app)
   await page.goto(`${app.url}/pads/${newer.id}`)
@@ -96,28 +99,28 @@ test('pinned pads come first, recent pads sort by update, and defaults apply onl
 
   await page.getByLabel('Default project for new tasks').selectOption({ label: 'Defaults project' })
   await page.getByLabel('Default status for new tasks').selectOption({ label: 'Ready' })
-  await expect.poll(async () => (await owner.get(`${V1}/pads/${newer.id}`)).body.pad.defaults.status).toBe('ready')
+  await expect.poll(async () => (await owner.get<{ pad: PadContract.Pad }>(`${V1}/pads/${newer.id}`)).body.pad.defaults.status).toBe('ready')
   const captureLine = page.getByRole('textbox', { name: 'New task' }).last()
   await captureLine.fill('After default')
   await captureLine.press('Enter')
   await expect(page.locator('input[value="After default"]')).toBeVisible()
-  await expect.poll(async () => (await owner.get(`${V1}/tasks?limit=200`)).body.items.some((t: any) => t.title === 'After default')).toBe(true)
-  const tasks = (await owner.get(`${V1}/tasks?limit=200`)).body.items
-  expect(tasks.find((t: any) => t.title === 'After default')).toMatchObject({ project: { id: project.id }, status: 'ready' })
-  expect(tasks.find((t: any) => t.id === before.id)).toMatchObject({ status: 'backlog', project: { name: 'Untitled' } })
+  await expect.poll(async () => (await owner.get<Contract.Page<Contract.Task>>(`${V1}/tasks?limit=200`)).body.items.some((t) => t.title === 'After default')).toBe(true)
+  const tasks = (await owner.get<Contract.Page<Contract.Task>>(`${V1}/tasks?limit=200`)).body.items
+  expect(tasks.find((t) => t.title === 'After default')).toMatchObject({ project: { id: project.id }, status: 'ready' })
+  expect(tasks.find((t) => t.id === before!.id)).toMatchObject({ status: 'backlog', project: { name: 'Untitled' } })
   await audit(page, 'pad with defaults')
 })
 
 test('search finds content beyond the loaded window and opens, expands, scrolls to and focuses it', async ({ app, owner, page }) => {
-  const pad = (await owner.post(`${V1}/pads`, { name: 'Huge call' })).body.pad
-  const section = (await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'heading', content: text('Archive of chatter') })).body.block
+  const pad = (await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name: 'Huge call' })).body.pad
+  const section = (await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'heading', content: text('Archive of chatter') })).body.block
   let prev: string | null = null
   for (let i = 0; i < 260; i++) {
-    const res: any = await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'text', content: text(i === 255 ? 'the marmalade clause' : `chatter ${i}`), parentId: section.id, afterId: prev })
+    const res: import('../helpers/client').ApiResponse<PadContract.PadBlockResult> = await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'text', content: text(i === 255 ? 'the marmalade clause' : `chatter ${i}`), parentId: section.id, afterId: prev })
     prev = res.body.block.id
   }
-  await owner.patch(`${V1}/pads/${pad.id}/blocks/${section.id}`, { collapsed: true })
-  const other = (await owner.post(`${V1}/pads`, { name: 'Elsewhere' })).body.pad
+  await owner.patch<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks/${section.id}`, { collapsed: true })
+  const other = (await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name: 'Elsewhere' })).body.pad
 
   await signIn(page, app)
   await page.goto(`${app.url}/pads/${other.id}`)
@@ -132,10 +135,10 @@ test('search finds content beyond the loaded window and opens, expands, scrolls 
 })
 
 test('task blocks and mentions open Task Detail in a side peek; focus returns on close', async ({ app, owner, page }) => {
-  const pad = (await owner.post(`${V1}/pads`, { name: 'Peek pad' })).body.pad
-  const taskBlock = (await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'task', title: 'Peekable task' })).body.block
-  const other = (await owner.post(`${V1}/tasks`, { title: 'Mentioned elsewhere' })).body.task
-  await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'text', afterId: taskBlock.id, content: [{ type: 'text', text: 'see ' }, { type: 'mention', taskId: other.id }] })
+  const pad = (await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name: 'Peek pad' })).body.pad
+  const taskBlock = (await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'task', title: 'Peekable task' })).body.block
+  const other = (await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: 'Mentioned elsewhere' })).body.task
+  await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'text', afterId: taskBlock.id, content: [{ type: 'text', text: 'see ' }, { type: 'mention', taskId: other.id }] })
   await signIn(page, app)
   await page.goto(`${app.url}/pads/${pad.id}`)
   const trigger = page.getByRole('button', { name: 'Open task details: Peekable task' })
@@ -145,7 +148,7 @@ test('task blocks and mentions open Task Detail in a side peek; focus returns on
   await expect(peek.getByLabel('Status')).toHaveValue('backlog')
   await audit(page, 'side peek')
   await peek.getByLabel('Status').selectOption('ready')
-  await expect.poll(async () => (await owner.get(`${V1}/tasks/${taskBlock.task.id}`)).body.task.status).toBe('ready')
+  await expect.poll(async () => (await owner.get<{ task: Contract.Task }>(`${V1}/tasks/${taskBlock.task!.id}`)).body.task.status).toBe('ready')
   await page.keyboard.press('Escape')
   await expect(peek).toHaveCount(0)
   await expect(trigger).toBeFocused()
@@ -157,8 +160,8 @@ test('task blocks and mentions open Task Detail in a side peek; focus returns on
 })
 
 test('another human cannot discover a private pad through the route', async ({ app, owner, browser }) => {
-  const pad = (await owner.post(`${V1}/pads`, { name: 'Owner secret plans' })).body.pad
-  await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'text', content: text('do not leak this sentence') })
+  const pad = (await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name: 'Owner secret plans' })).body.pad
+  await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'text', content: text('do not leak this sentence') })
   await inviteHuman(owner, 'nosy', 'Nosy Neighbour')
   const ctx = await browser.newContext()
   const page = await ctx.newPage()
@@ -173,8 +176,8 @@ test('another human cannot discover a private pad through the route', async ({ a
 })
 
 test('narrow screens use separate list and editor screens with Back @mobile', async ({ app, owner, page }) => {
-  const pad = (await owner.post(`${V1}/pads`, { name: 'Phone pad' })).body.pad
-  await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'task', title: 'Call the plumber' })
+  const pad = (await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name: 'Phone pad' })).body.pad
+  await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'task', title: 'Call the plumber' })
   await page.setViewportSize({ width: 390, height: 844 })
   await signIn(page, app)
   await page.goto(`${app.url}/pads`)

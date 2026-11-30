@@ -1,3 +1,4 @@
+import type * as ClientContract from '../../src/client/client'
 // วัดความเร็วของหน้าเขียนเอกสารและ Board บน production build (npm run build ก่อน)
 // usage: node --import tsx tests/manual/authoring-performance.ts
 // เวลาทั้งหมดวัดภายใน browser (performance.now / event.timeStamp) จึงไม่รวมเวลา network และ IPC ของ Playwright
@@ -166,10 +167,10 @@ async function main() {
   try {
     const mixed = mixedFixture()
     const maximum = maximumFixture()
-    const mixedDoc = (await owner.post(`${V1}/documents`, { title: 'Perf mixed', body: mixed })).body.document
-    const maxDoc = (await owner.post(`${V1}/documents`, { title: 'Perf maximum', body: maximum })).body.document
+    const mixedDoc = (await owner.post<ClientContract.DocumentResult>(`${V1}/documents`, { title: 'Perf mixed', body: mixed })).body.document
+    const maxDoc = (await owner.post<ClientContract.DocumentResult>(`${V1}/documents`, { title: 'Perf maximum', body: maximum })).body.document
     const label = `perf${Date.now().toString(36)}`
-    for (let i = 0; i < BUDGET.boardCards; i++) await owner.post(`${V1}/tasks`, { title: `${label} card ${i + 1}`, status: 'ready' })
+    for (let i = 0; i < BUDGET.boardCards; i++) await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: `${label} card ${i + 1}`, status: 'ready' })
 
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
     // tsx (esbuild keepNames) ใส่ __name() ในฟังก์ชันที่ส่งเข้า page: ให้ page มี helper นี้ด้วย

@@ -63,7 +63,7 @@ describe('Local agent integrations', () => {
 
     const list = json((await alice(h, ['integration', 'list', '--json'])).stdout).data
     const codex = list.find((a: { client: string }) => a.client === 'codex')
-    expect(codex).toMatchObject({ optedIn: true, skills: { alice: APP_VERSION, 'alice-plan': APP_VERSION, 'alice-spec': APP_VERSION, 'alice-curate': APP_VERSION } })
+    expect(codex).toMatchObject({ optedIn: true, skills: { alice: APP_VERSION, 'alice-plan': APP_VERSION, 'alice-spec': APP_VERSION, 'alice-curate': APP_VERSION, 'alice-setup': APP_VERSION } })
     expect(codex.credentials.sort()).toEqual(['personal', 'side'])
     expect(JSON.stringify(list)).not.toContain('alice_lc_')
     // agent เปลี่ยน integration เองไม่ได้
@@ -103,12 +103,17 @@ describe('Local agent integrations', () => {
     const understand = path.join(h.env.HOME, '.codex/skills/alice-understand/SKILL.md')
     expect(fs.existsSync(understand)).toBe(true)
     fs.unlinkSync(understand)
+    const setup = path.join(h.env.HOME, '.codex/skills/alice-setup/SKILL.md')
+    fs.unlinkSync(setup)
     const curate = path.join(h.env.HOME, '.codex/skills/alice-curate/SKILL.md')
     fs.writeFileSync(curate, fs.readFileSync(curate, 'utf8').replace(/^version: .*$/m, 'version: 0.1.0'))
     fs.mkdirSync(path.join(h.env.HOME, '.claude/skills/alice'), { recursive: true })
     fs.writeFileSync(path.join(h.env.HOME, '.claude/skills/alice/SKILL.md'), 'version: 0.1.0\n')
     const refreshed = json((await alice(h, ['integration', 'refresh', '--json'])).stdout).data.refreshed
-    expect(refreshed).toEqual([{ client: 'codex', installed: ['alice', 'alice-understand', 'alice-curate'] }])
+    expect(refreshed).toEqual([{ client: 'codex', installed: ['alice', 'alice-understand', 'alice-curate', 'alice-setup'] }])
+    expect(fs.readFileSync(setup, 'utf8')).toContain(`version: ${APP_VERSION}`)
+    const versions = json((await alice(h, ['version', '--json'])).stdout)
+    expect(versions.agentSkills['alice-setup']['codex (user)']).toBe(APP_VERSION)
     expect(fs.readFileSync(understand, 'utf8')).toContain(`version: ${APP_VERSION}`)
     expect(fs.readFileSync(curate, 'utf8')).toContain(`version: ${APP_VERSION}`)
     expect(fs.readFileSync(file, 'utf8')).toContain(`version: ${APP_VERSION}`)
@@ -119,8 +124,11 @@ describe('Local agent integrations', () => {
     // doctor ตรวจเวอร์ชันของ SKILL.md: curate ที่เก่าถูกติดตั้งใหม่ทั้งชุด รวมไฟล์ที่หายไป
     fs.writeFileSync(curate, fs.readFileSync(curate, 'utf8').replace(/^version: .*$/m, 'version: 0.0.1'))
     fs.unlinkSync(path.join(h.env.HOME, '.codex/skills/alice-curate/TEMPLATE.md'))
+    fs.writeFileSync(setup, fs.readFileSync(setup, 'utf8').replace(/^version: .*$/m, 'version: 0.0.1'))
+    fs.unlinkSync(path.join(h.env.HOME, '.codex/skills/alice-setup/GUIDE.md'))
     expect((await alice(h, ['doctor', '--repair', '--yes'])).code).toBe(0)
     expect(fs.readFileSync(file, 'utf8')).toContain(`version: ${APP_VERSION}`)
     expect(fs.readFileSync(path.join(h.env.HOME, '.codex/skills/alice-curate/TEMPLATE.md'), 'utf8')).toBe(fs.readFileSync(path.join(ROOT, 'skill/alice-curate/TEMPLATE.md'), 'utf8'))
+    expect(fs.readFileSync(path.join(h.env.HOME, '.codex/skills/alice-setup/GUIDE.md'), 'utf8')).toBe(fs.readFileSync(path.join(ROOT, 'skill/alice-setup/GUIDE.md'), 'utf8'))
   })
 })

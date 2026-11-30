@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as PadContract from '../../src/shared/pads'
 import type { Page } from '@playwright/test'
 import type { HttpClient } from '../helpers/client'
 import type { RunningApp } from '../helpers/app'
@@ -5,7 +7,7 @@ import { FakeNativeCore } from './desktop-bridge'
 import { expect, signIn, test, accountButton } from './fixtures'
 
 const V1 = '/client/v1'
-const padIds = async (owner: HttpClient) => ((await owner.get(`${V1}/pads?archived=all&limit=200`)).body.items as Array<{ id: string; name: string }>)
+const padIds = async (owner: HttpClient) => ((await owner.get<Contract.Page<PadContract.Pad>>(`${V1}/pads?archived=all&limit=200`)).body.items as Array<{ id: string; name: string }>)
 const captureLine = (page: Page) => page.getByRole('textbox', { name: 'New task' }).last()
 /** The keyboard listener exists only once the app knows Task Pads are available; its nav link renders in the same pass. */
 const shortcutsReady = (page: Page) => expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Task Pads' })).toBeVisible()
@@ -17,13 +19,13 @@ async function desktopSignIn(page: Page, app: RunningApp, owner: HttpClient, nat
   await page.getByRole('button', { name: 'Add server' }).click()
   await page.getByRole('button', { name: 'Sign in with browser' }).click()
   await expect(page.getByLabel('Sign-in code')).toHaveText(/^[A-Z]{4}-[A-Z]{4}$/)
-  expect((await owner.post('/client/v1/device/approve', { userCode: native.pendingUserCode })).status).toBe(200)
+  expect((await owner.post<{ session: Contract.ClientSessionInfo }>('/client/v1/device/approve', { userCode: native.pendingUserCode })).status).toBe(200)
   await expect(accountButton(page)).toBeVisible()
 }
 
 test('active-tab shortcuts open the last pad or create exactly one new pad, and can be turned off', async ({ app, owner, page }) => {
-  const recent = (await owner.post(`${V1}/pads`, { name: 'Shortcut target' })).body.pad
-  await owner.post(`${V1}/pads/${recent.id}/blocks`, { type: 'task', title: 'Already here' })
+  const recent = (await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name: 'Shortcut target' })).body.pad
+  await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${recent.id}/blocks`, { type: 'task', title: 'Already here' })
   await signIn(page, app)
   await expect(page.getByRole('heading', { level: 1, name: /^Good (morning|afternoon|evening), / })).toBeVisible()
   await shortcutsReady(page)
@@ -77,7 +79,7 @@ test('Desktop capture intents open the last pad or a new pad once, even when pre
   const created = page.url().split('/pads/')[1]
   await page.keyboard.type('Desktop capture line')
   await page.keyboard.press('Enter')
-  await expect.poll(async () => (await owner.get(`${V1}/pads/${created}/blocks`)).body.items.map((b: any) => b.task?.title)).toEqual(['Desktop capture line'])
+  await expect.poll(async () => (await owner.get<PadContract.PadBlockPage>(`${V1}/pads/${created}/blocks`)).body.items.map((b) => b.task?.title)).toEqual(['Desktop capture line'])
 
   // เปิด Pad ล่าสุดจากหน้าอื่น และจาก Pad เดิมที่เปิดอยู่ (focus บรรทัดใหม่)
   await page.goto(`${app.url}/projects`)

@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import AxeBuilder from '@axe-core/playwright'
 import { agentClient, createAgent, deviceLogin, inviteHuman } from '../helpers/client'
 import { expect, signIn, test } from './fixtures'
@@ -51,22 +53,22 @@ test('revoking a token and deactivating an agent ask first; secrets are shown on
   const dialog = page.getByRole('dialog', { name: 'Revoke this token?' })
   await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
-  const agentId = ((await owner.get(`${V1}/agents`)).body.items as Array<{ id: string; displayName: string; tokens: Array<{ revokedAt: string | null }> }>).find((a) => a.displayName === name)!
+  const agentId = ((await owner.get<{ items: ClientContract.AgentRow[] }>(`${V1}/agents`)).body.items as Array<{ id: string; displayName: string; tokens: Array<{ revokedAt: string | null }> }>).find((a) => a.displayName === name)!
   expect(agentId.tokens[0].revokedAt).toBeNull()
 
   await page.locator('li.settings-agent', { hasText: name }).getByRole('button', { name: 'Deactivate' }).click()
   await page.getByRole('dialog', { name: `Deactivate ${name}?` }).getByRole('button', { name: 'Deactivate agent' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.locator('li.settings-agent', { hasText: name }).getByText('deactivated', { exact: true })).toBeVisible()
-  const res = await agentClient(app, { id: agentId.id, token, tokenId: '' }).get('/api/tasks')
+  const res = await agentClient(app, { id: agentId.id, token, tokenId: '' }).get<Contract.Page<Contract.Task>>('/api/tasks')
   expect(res.status).toBe(401)
 })
 
 test('Activity tells people and agents apart, filters by who and what, and links to the change', async ({ app, owner, page }) => {
   const name = `Activity Bot ${stamp()}`
   const agent = await createAgent(owner, name)
-  const task = (await owner.post(`${V1}/tasks`, { title: `Watched ${stamp()}`, status: 'ready' })).body.task
-  await agentClient(app, agent).patch(`/api/tasks/${task.id}`, { status: 'in_progress' })
+  const task = (await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: `Watched ${stamp()}`, status: 'ready' })).body.task
+  await agentClient(app, agent).patch<ClientContract.TaskResult>(`/api/tasks/${task.id}`, { status: 'in_progress' })
   await signIn(page, app)
   await page.goto(`${app.url}/agents`)
   await page.getByRole('link', { name: `Activity of ${name}` }).click()

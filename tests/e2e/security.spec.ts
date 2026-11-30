@@ -1,3 +1,4 @@
+import type * as ClientContract from '../../src/client/client'
 import { expect, signIn, test } from './fixtures'
 
 test('Markdown from any actor cannot execute script in the dashboard', async ({ app, owner, page }) => {
@@ -8,9 +9,9 @@ test('Markdown from any actor cannot execute script in the dashboard', async ({ 
     '<a href="javascript:window.__xss=4">raw link</a>',
     '**bold still works**',
   ].join('\n\n')
-  const task = (await owner.post('/api/tasks', { title: 'XSS probe', description: payload })).body.task
-  await owner.post(`/api/tasks/${task.id}/comments`, { body: payload })
-  const doc = (await owner.post('/api/documents', { title: 'XSS doc', body: payload })).body.document
+  const task = (await owner.post<ClientContract.TaskResult>('/api/tasks', { title: 'XSS probe', description: payload })).body.task
+  await owner.post<ClientContract.CommentResult>(`/api/tasks/${task.id}/comments`, { body: payload })
+  const doc = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'XSS doc', body: payload })).body.document
   const dialogs: string[] = []
   page.on('dialog', (d) => {
     dialogs.push(d.message())

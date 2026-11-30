@@ -1,3 +1,7 @@
+import type { ServerInfo, DeviceAuthorization, ClientCredentials } from '../../src/shared/contracts'
+import type { ErrorBody } from '../../src/shared/errors'
+import type { native } from '../../src/web/desktop/native'
+import type { TransportRequest } from '../../src/client'
 import type { Page } from '@playwright/test'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
@@ -9,6 +13,25 @@ import { SERVER_COMMAND, localEnv } from '../helpers/local'
 import { inspectWorkspace, listBackups, replaceRestore } from '../../src/server/local/backups'
 import { acquireWorkspaceLock } from '../../src/local/lock'
 import { workspacePaths } from '../../src/local/paths'
+
+interface FakeCommandArgs {
+  event?: string
+  handler?: number
+  name?: string
+  id?: string
+  alias?: string
+  displayName?: string
+  enabled?: boolean
+  client?: 'codex' | 'claude-code'
+  workspace?: string
+  profile?: string
+  url?: string
+  after?: number | null
+  dirty?: boolean
+  input?: unknown
+}
+
+type NativeRequest = Pick<TransportRequest, 'method' | 'path' | 'body' | 'headers'> & { profile: string; query: Array<[string, string]> }
 
 type LocalMeta = { alias: string; displayName: string; state: string }
 const REPO = path.resolve(import.meta.dirname, '../..')
@@ -146,7 +169,7 @@ export class FakeNativeCore {
     return p
   }
 
-  private async call(server: string, method: string, path: string, body?: unknown, bearer?: string) {
+  private async call<T = unknown>(server: string, method: string, path: string, body?: unknown, bearer?: string) {
     let res: Response
     try {
       res = await fetch(`${server}/client/v1${path}`, {
@@ -158,7 +181,7 @@ export class FakeNativeCore {
       throw { code: 'NETWORK_ERROR', message: `Could not connect to ${server}` }
     }
     const text = await res.text()
-    return { status: res.status, data: text ? JSON.parse(text) : null }
+    return { status: res.status, data: (text ? JSON.parse(text) : null) as T }
   }
 
   /** Approves the pending sign-in as `approve(userCode)` would in a browser. */
@@ -193,13 +216,13 @@ export class FakeNativeCore {
     return this.pendingDevice?.userCode ?? null
   }
 
-  async handle(cmd: string, args: Record<string, any>): Promise<unknown> {
+  async handle(cmd: string, args: FakeCommandArgs): Promise<unknown> {
     switch (cmd) {
       case 'plugin:event|listen': {
-        const list = this.listeners.get(args.event) ?? []
-        list.push(args.handler)
-        this.listeners.set(args.event, list)
-        return args.handler
+        const list = this.listeners.get(args.event!) ?? []
+        list.push(args.handler!)
+        this.listeners.set(args.event!, list)
+        return args.handler!
       }
       case 'plugin:event|unlisten':
         return null
@@ -208,7 +231,7 @@ export class FakeNativeCore {
       case 'profiles_list':
         return this.view()
       case 'profile_add': {
-        const { name, server, insecureDev } = args.input
+        const { name, server, insecureDev } = args.input as Parameters<typeof native.addProfile>[0]
         const url = new URL(server)
         const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
         if (url.protocol === 'http:' && !loopback && !insecureDev) throw { code: 'INVALID_REQUEST', message: `Refusing plain HTTP to ${url.host}: credentials would travel unencrypted.` }
@@ -219,23 +242,23 @@ export class FakeNativeCore {
         return this.view()
       }
       case 'profile_use':
-        this.profile(args.name)
-        return this.useWorkspace(args.name)
+        this.profile(args.name!)
+        return this.useWorkspace(args.name!)
       case 'local_first_run': {
         const { workspace } = ensureDefaultWorkspace(this.localHome!)
         return this.useWorkspace(workspace.id)
       }
       case 'workspace_create': {
-        const ws = createWorkspace(this.localHome!, { name: args.name, reservedAliases: this.profiles.map((p) => p.name) })
+        const ws = createWorkspace(this.localHome!, { name: args.name!, reservedAliases: this.profiles.map((p) => p.name) })
         return this.useWorkspace(ws.id)
       }
       case 'workspace_rename':
-        renameWorkspace(this.localHome!, args.id, args.name)
+        renameWorkspace(this.localHome!, args.id!, args.name!)
         await this.emit('alice://profile', { active: this.active })
         return this.view()
       case 'workspace_alias':
-        if (this.profiles.some((p) => p.name === args.alias)) throw { code: 'INVALID_REQUEST', message: `"${args.alias}" is already a Remote profile name` }
-        setWorkspaceAlias(this.localHome!, args.id, args.alias)
+        if (this.profiles.some((p) => p.name === args.alias!)) throw { code: 'INVALID_REQUEST', message: `"${args.alias!}" is already a Remote profile name` }
+        setWorkspaceAlias(this.localHome!, args.id!, args.alias!)
         await this.emit('alice://profile', { active: this.active })
         return this.view()
       case 'owner_rename': {
@@ -244,15 +267,16 @@ export class FakeNativeCore {
         return res.json()
       }
       case 'local_open_folder':
-        this.opened.push(`folder:${args.id}`)
+        this.opened.push(`folder:${args.id!}`)
         return true
       case 'tools_apply': {
+        const input = args.input as Parameters<typeof native.toolsApply>[0]
         const installed: string[] = []
-        if (args.input.cli) {
+        if (input.cli) {
           this.runCli(['local', 'install-launcher'])
           installed.push('cli')
         }
-        for (const [wanted, client] of [[args.input.codex, 'codex'], [args.input.claude, 'claude-code']] as const) {
+        for (const [wanted, client] of [[input.codex, 'codex'], [input.claude, 'claude-code']] as const) {
           if (!wanted) continue
           this.runCli(['integration', 'enable', client])
           installed.push(client)
@@ -262,28 +286,28 @@ export class FakeNativeCore {
       case 'integrations_status':
         return this.runCli(['integration', 'list'])
       case 'integration_set':
-        return this.runCli(['integration', args.enabled ? 'enable' : 'disable', args.client])
+        return this.runCli(['integration', args.enabled ? 'enable' : 'disable', args.client!])
       case 'integration_unassign':
-        return this.runCli(['integration', 'unassign', args.client, '--workspace', args.workspace, '--yes'])
+        return this.runCli(['integration', 'unassign', args.client!, '--workspace', args.workspace!, '--yes'])
       case 'local_diagnostics': {
-        const inspect = inspectWorkspace(this.localHome!, args.id)
+        const inspect = inspectWorkspace(this.localHome!, args.id!)
         return [
-          { id: 'sqlite', status: inspect.quickCheck === 'ok' ? 'ok' : 'fail', summary: `SQLite quick_check: ${inspect.quickCheck}`, workspace: listWorkspaces(this.localHome!).find((w) => w.id === args.id)?.alias },
-          { id: 'schema', status: 'ok', summary: `Schema v${inspect.schemaVersion}`, workspace: listWorkspaces(this.localHome!).find((w) => w.id === args.id)?.alias },
+          { id: 'sqlite', status: inspect.quickCheck === 'ok' ? 'ok' : 'fail', summary: `SQLite quick_check: ${inspect.quickCheck}`, workspace: listWorkspaces(this.localHome!).find((w) => w.id === args.id!)?.alias },
+          { id: 'schema', status: 'ok', summary: `Schema v${inspect.schemaVersion}`, workspace: listWorkspaces(this.localHome!).find((w) => w.id === args.id!)?.alias },
         ]
       }
       case 'local_restore_latest': {
         // เหมือน Rust → runtime: หยุด daemon (graceful) แล้วแทนที่ด้วย backup ล่าสุดโดยถือ lock
-        const conn = this.localConns.get(args.id)
+        const conn = this.localConns.get(args.id!)
         if (conn) await fetch(`${conn.baseUrl}/local/v1/shutdown`, { method: 'POST', headers: { authorization: `Bearer ${conn.capability}`, 'content-type': 'application/json' }, body: '{}' }).catch(() => {})
-        this.localConns.delete(args.id)
-        const paths = workspacePaths(this.localHome!, args.id)
-        for (let i = 0; i < 200 && liveLockHolder(this.localHome!, args.id); i++) await new Promise((r) => setTimeout(r, 50))
+        this.localConns.delete(args.id!)
+        const paths = workspacePaths(this.localHome!, args.id!)
+        for (let i = 0; i < 200 && liveLockHolder(this.localHome!, args.id!); i++) await new Promise((r) => setTimeout(r, 50))
         const latest = listBackups(paths).find((b) => b.kind !== 'pre-restore')
         if (!latest) throw { code: 'NOT_FOUND', message: 'No backup to restore from' }
         const release = acquireWorkspaceLock(paths)
         try {
-          await replaceRestore(this.localHome!, args.id, latest.dir)
+          await replaceRestore(this.localHome!, args.id!, latest.dir)
         } finally {
           release()
         }
@@ -292,7 +316,7 @@ export class FakeNativeCore {
         return this.view()
       }
       case 'profile_remove': {
-        const p = this.profile(args.name)
+        const p = this.profile(args.name!)
         const t = this.tokens.get(p.name)
         if (t) await this.call(p.server, 'POST', '/auth/revoke', { refreshToken: t.refresh }).catch(() => {})
         this.tokens.delete(p.name)
@@ -302,15 +326,15 @@ export class FakeNativeCore {
         return this.view()
       }
       case 'profile_test': {
-        await this.holdTest.get(args.name)
-        if (this.isLocal(args.name)) {
-          const p = this.profile(args.name) as unknown as { name: string; local: LocalMeta }
+        await this.holdTest.get(args.name!)
+        if (this.isLocal(args.name!)) {
+          const p = this.profile(args.name!) as unknown as { name: string; local: LocalMeta }
           if (this.failLocal) throw { code: 'RUNTIME_FAILED', message: this.failLocal }
           await this.localConnect(p.name, true)
           return { profile: p.name, server: '', tls: 'local', serverName: p.local.displayName, serverVersion: '0.0.0-test', clientApi: { current: 1, minimum: 1 }, compatible: true, upgrade: null, message: 'Local workspace' }
         }
-        const p = this.profile(args.name)
-        const { status, data } = await this.call(p.server, 'GET', '/info')
+        const p = this.profile(args.name!)
+        const { status, data } = await this.call<ServerInfo>(p.server, 'GET', '/info')
         if (status !== 200) throw { code: 'PROTOCOL_ERROR', message: 'not alice' }
         const compatible = data.clientApi.minimum <= 1 && data.clientApi.current >= 1
         return {
@@ -326,8 +350,8 @@ export class FakeNativeCore {
         }
       }
       case 'auth_login_start': {
-        const p = this.profile(args.profile)
-        const res = await this.call(p.server, 'POST', '/device/authorize', { clientKind: 'desktop', clientName: 'Alice Desktop', deviceName: 'playwright', clientVersion: '0.0.0' })
+        const p = this.profile(args.profile!)
+        const res = await this.call<DeviceAuthorization>(p.server, 'POST', '/device/authorize', { clientKind: 'desktop', clientName: 'Alice Desktop', deviceName: 'playwright', clientVersion: '0.0.0' })
         this.pendingDevice = { profile: p.name, deviceCode: res.data.deviceCode, userCode: res.data.userCode }
         this.opened.push(res.data.verificationUriComplete)
         void this.poll(p.name, p.server, res.data.deviceCode)
@@ -338,7 +362,7 @@ export class FakeNativeCore {
         this.pendingDevice = null
         return null
       case 'auth_logout': {
-        const p = this.profile(args.profile)
+        const p = this.profile(args.profile!)
         const t = this.tokens.get(p.name)
         if (t) await this.call(p.server, 'POST', '/auth/revoke', { refreshToken: t.refresh })
         this.tokens.delete(p.name)
@@ -348,7 +372,7 @@ export class FakeNativeCore {
       }
       case 'api_request': {
         if (this.offline) throw { code: 'NETWORK_ERROR', message: 'Could not connect' }
-        const { profile, method, path, query, body, headers } = args.input
+        const { profile, method, path, query, body, headers } = args.input as NativeRequest
         if (profile !== this.active) throw { code: 'PROFILE_CHANGED', message: 'The active profile changed' }
         if (this.isLocal(profile)) {
           const conn = await this.localConnect(profile)
@@ -371,7 +395,7 @@ export class FakeNativeCore {
           body: body === undefined || body === null ? undefined : JSON.stringify(body),
         })
         if (res.status === 401) {
-          const refreshed = await this.call(p.server, 'POST', '/auth/refresh', { refreshToken: t.refresh })
+          const refreshed = await this.call<ClientCredentials>(p.server, 'POST', '/auth/refresh', { refreshToken: t.refresh })
           if (refreshed.status !== 200) {
             this.tokens.delete(p.name)
             p.session = null
@@ -411,13 +435,13 @@ export class FakeNativeCore {
         return { link, path: webPath(link) }
       }
       case 'open_external': {
-        const url = new URL(args.url)
+        const url = new URL(args.url!)
         if (url.protocol !== 'https:' && url.protocol !== 'http:') throw { code: 'INVALID_REQUEST', message: 'Only http and https links can be opened' }
         this.opened.push(url.href)
         return null
       }
       case 'events_subscribe':
-        this.startStream(args.profile, args.after ?? null)
+        this.startStream(args.profile!, args.after ?? null)
         return null
       case 'events_unsubscribe':
         this.stream?.abort()
@@ -432,9 +456,11 @@ export class FakeNativeCore {
         if (!this.update) throw { code: 'INVALID_STATE', message: 'No update is pending' }
         this.updateInstalls++
         return null
-      case 'editor_leave_reply':
-        this.leaveReplies.push({ requestId: args.input.requestId, discard: args.input.discard })
+      case 'editor_leave_reply': {
+        const input = args.input as { requestId: string; discard: boolean }
+        this.leaveReplies.push(input)
         return null
+      }
       default:
         throw { code: 'INVALID_REQUEST', message: `Command ${cmd} not allowed` }
     }
@@ -444,9 +470,9 @@ export class FakeNativeCore {
     for (let i = 0; i < 60; i++) {
       await new Promise((r) => setTimeout(r, 500))
       if (this.pendingDevice?.deviceCode !== deviceCode) return
-      const res = await this.call(server, 'POST', '/device/token', { deviceCode }).catch(() => null)
+      const res = await this.call<ClientCredentials | ErrorBody>(server, 'POST', '/device/token', { deviceCode }).catch(() => null)
       if (!res) continue
-      if (res.status === 200) {
+      if (res.status === 200 && 'accessToken' in res.data) {
         this.tokens.set(profile, { access: res.data.accessToken, refresh: res.data.refreshToken })
         const p = this.profile(profile)
         p.session = { id: res.data.session.id, actorId: res.data.actor.id, actorName: res.data.actor.displayName }
@@ -454,10 +480,11 @@ export class FakeNativeCore {
         await this.emit('alice://auth', { profile, status: 'signed_in', actor: { id: res.data.actor.id, displayName: res.data.actor.displayName } })
         return
       }
-      const code = res.data?.error?.code
+      const error = 'error' in res.data ? res.data.error : null
+      const code = error?.code
       if (code === 'DEVICE_AUTHORIZATION_PENDING' || code === 'DEVICE_SLOW_DOWN') continue
       this.pendingDevice = null
-      await this.emit('alice://auth', { profile, status: code === 'DEVICE_ACCESS_DENIED' ? 'denied' : 'expired', message: res.data?.error?.message ?? 'failed' })
+      await this.emit('alice://auth', { profile, status: code === 'DEVICE_ACCESS_DENIED' ? 'denied' : 'expired', message: error?.message ?? 'failed' })
       return
     }
   }
@@ -509,7 +536,7 @@ export class FakeNativeCore {
   }
 
   /** Mirrors Core::run_cli: the runtime's alice CLI with Desktop's own CLI state, returning envelope data. */
-  runCli(args: string[]): any {
+  runCli<T = unknown>(args: string[]): T {
     const env = {
       ...localEnv(this.localHome!),
       HOME: this.userHome,
@@ -520,7 +547,7 @@ export class FakeNativeCore {
     const res = spawnSync(process.execPath, ['--import', 'tsx', path.join(REPO, 'src/cli/index.ts'), ...args, '--json'], { env, encoding: 'utf8', cwd: REPO })
     const body = JSON.parse(res.stdout || '{}')
     if (!body.ok) throw { code: body.error?.code ?? 'RUNTIME_FAILED', message: body.error?.message ?? res.stderr }
-    return body.data
+    return body.data as T
   }
 
   /** Makes Local activation fail, to exercise the recovery surface. */

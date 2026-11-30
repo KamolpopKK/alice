@@ -1,19 +1,22 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as PadContract from '../../src/shared/pads'
+import type * as ClientContract from '../../src/client/client'
 import type { Page } from '@playwright/test'
-import { inviteHuman, OWNER } from '../helpers/client'
+import { inviteHuman, OWNER, type HttpClient } from '../helpers/client'
 import { openClientEvents } from '../helpers/sse'
 import { expect, signIn, test } from './fixtures'
 
 const V1 = '/client/v1'
 const isPadMutation = (url: string, method: string) => method !== 'GET' && /\/client\/v1\/pads\//.test(url)
-const titles = async (owner: { get: (p: string) => Promise<any> }, archived = 'active') =>
-  ((await owner.get(`${V1}/tasks?limit=200&archived=${archived}`)).body.items as Array<{ title: string }>).map((t) => t.title)
+const titles = async (owner: HttpClient, archived = 'active') =>
+  ((await owner.get<Contract.Page<Contract.Task>>(`${V1}/tasks?limit=200&archived=${archived}`)).body.items as Array<{ title: string }>).map((t) => t.title)
 
 async function goOffline(page: Page) {
   await page.route('**/client/v1/pads/**', (route) => (isPadMutation(route.request().url(), route.request().method()) ? route.abort('internetdisconnected') : route.continue()))
 }
 
 test('typing never waits; unsynced capture survives reload and replays exactly once', async ({ app, owner, page }) => {
-  const pad = (await owner.post(`${V1}/pads`, { name: 'Flaky wifi' })).body.pad
+  const pad = (await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name: 'Flaky wifi' })).body.pad
   await signIn(page, app)
   await page.goto(`${app.url}/pads/${pad.id}`)
   await goOffline(page)
@@ -50,7 +53,7 @@ test('typing never waits; unsynced capture survives reload and replays exactly o
 })
 
 test('a lost response is replayed idempotently: one task per accepted intent', async ({ app, owner, page }) => {
-  const pad = (await owner.post(`${V1}/pads`, { name: 'Lost responses' })).body.pad
+  const pad = (await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name: 'Lost responses' })).body.pad
   await signIn(page, app)
   await page.goto(`${app.url}/pads/${pad.id}`)
   let dropped = 0
@@ -71,12 +74,12 @@ test('a lost response is replayed idempotently: one task per accepted intent', a
   await page.getByRole('button', { name: 'Retry now' }).click()
   await expect.poll(async () => (await titles(owner)).filter((t) => t === 'Exactly once').length, { timeout: 15_000 }).toBe(1)
   await expect(page.getByRole('status').filter({ hasText: 'Not synced' })).toHaveCount(0)
-  const blocks = (await owner.get(`${V1}/pads/${pad.id}/blocks`)).body.items
-  expect(blocks.filter((b: any) => b.task?.title === 'Exactly once')).toHaveLength(1)
+  const blocks = (await owner.get<PadContract.PadBlockPage>(`${V1}/pads/${pad.id}/blocks`)).body.items
+  expect(blocks.filter((b) => b.task?.title === 'Exactly once')).toHaveLength(1)
 })
 
 test('a rejected intent keeps its text with Retry and Discard', async ({ app, owner, page }) => {
-  const pad = (await owner.post(`${V1}/pads`, { name: 'Rejections' })).body.pad
+  const pad = (await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name: 'Rejections' })).body.pad
   await signIn(page, app)
   await page.goto(`${app.url}/pads/${pad.id}`)
   let reject = true
@@ -116,11 +119,11 @@ test('a rejected intent keeps its text with Retry and Discard', async ({ app, ow
 })
 
 test('two sessions of the same human merge different lines live and flag a same-line overwrite', async ({ app, owner, browser }) => {
-  const pad = (await owner.post(`${V1}/pads`, { name: 'Two devices' })).body.pad
+  const pad = (await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name: 'Two devices' })).body.pad
   const text = (t: string) => [{ type: 'text', text: t }]
-  const x = (await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'text', content: text('Laptop line') })).body.block
-  const y = (await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'text', content: text('Phone line'), afterId: x.id })).body.block
-  const z = (await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'text', content: text('Shared line'), afterId: y.id })).body.block
+  const x = (await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'text', content: text('Laptop line') })).body.block
+  const y = (await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'text', content: text('Phone line'), afterId: x.id })).body.block
+  const z = (await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'text', content: text('Shared line'), afterId: y.id })).body.block
   const member = await inviteHuman(owner, 'watcher', 'Watcher')
   const memberEvents = await openClientEvents(member)
 
@@ -148,16 +151,16 @@ test('two sessions of the same human merge different lines live and flag a same-
   await line(a, z.id).click()
   await a.keyboard.press('End')
   await a.keyboard.type(' A')
-  await expect.poll(async () => (await owner.get(`${V1}/pads/${pad.id}/blocks`)).body.items.find((i: any) => i.id === z.id).content[0].text).toBe('Shared line A')
+  await expect.poll(async () => (await owner.get<PadContract.PadBlockPage>(`${V1}/pads/${pad.id}/blocks`)).body.items.find((i) => i.id === z.id)!.content.map((s) => s.type === 'text' ? s.text : '').join('')).toBe('Shared line A')
   await line(b, z.id).click()
   await b.keyboard.press('End')
   await b.keyboard.type(' B')
-  await expect.poll(async () => (await owner.get(`${V1}/pads/${pad.id}/blocks`)).body.items.find((i: any) => i.id === z.id).content[0].text).toBe('Shared line A B')
+  await expect.poll(async () => (await owner.get<PadContract.PadBlockPage>(`${V1}/pads/${pad.id}/blocks`)).body.items.find((i) => i.id === z.id)!.content.map((s) => s.type === 'text' ? s.text : '').join('')).toBe('Shared line A B')
   await expect(a.getByRole('alert').filter({ hasText: 'updated on another device' })).toBeVisible({ timeout: 10_000 })
   await expect(line(a, z.id)).toHaveText('Shared line A B')
 
   // อีกคนไม่ได้รับ event ของ Pad เลย
-  const task = (await owner.post(`${V1}/tasks`, { title: 'Marker for watcher' })).body.task
+  const task = (await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: 'Marker for watcher' })).body.task
   await memberEvents.waitFor((e) => e.event === 'invalidate' && e.data.id === task.id)
   const seen = JSON.stringify(memberEvents.events)
   for (const id of [pad.id, x.id, y.id, z.id]) expect(seen).not.toContain(id)
@@ -167,7 +170,7 @@ test('two sessions of the same human merge different lines live and flag a same-
 })
 
 test('reloading while the server is applying a capture shows the line once', async ({ app, owner, page }) => {
-  const pad = (await owner.post(`${V1}/pads`, { name: 'Reload mid-flight' })).body.pad
+  const pad = (await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name: 'Reload mid-flight' })).body.pad
   await signIn(page, app)
   await page.goto(`${app.url}/pads/${pad.id}`)
   let held = false

@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import type { Page } from '@playwright/test'
 import { expect, goTo, signIn, signOut, test } from './fixtures'
 
@@ -12,7 +14,7 @@ async function dirtyEdit(page: Page, url: string, id: string, title = 'Unsaved e
 }
 
 test('links, Back and Cancel ask before discarding, and Stay keeps the draft', async ({ app, owner, page }) => {
-  const doc = (await owner.post(`${V1}/documents`, { title: `Guard ${stamp()}`, body: 'Body\n' })).body.document
+  const doc = (await owner.post<ClientContract.DocumentResult>(`${V1}/documents`, { title: `Guard ${stamp()}`, body: 'Body\n' })).body.document
   await signIn(page, app)
   await page.goto(`${app.url}/documents/${doc.id}`)
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
@@ -48,11 +50,11 @@ test('links, Back and Cancel ask before discarding, and Stay keeps the draft', a
   await page.getByRole('button', { name: 'Cancel' }).click()
   await leaveDialog(page).getByRole('button', { name: 'Discard changes' }).click()
   await expect(page).toHaveURL(new RegExp(`/documents/${doc.id}$`))
-  expect((await owner.get(`${V1}/documents/${doc.id}`)).body.document.title).toBe(doc.title)
+  expect((await owner.get<{ document: Contract.DocumentDetail }>(`${V1}/documents/${doc.id}`)).body.document.title).toBe(doc.title)
 })
 
 test('saving clears the guard, and reload or closing the tab is guarded only while unsaved', async ({ app, owner, page }) => {
-  const doc = (await owner.post(`${V1}/documents`, { title: `Reload ${stamp()}`, body: 'Body\n' })).body.document
+  const doc = (await owner.post<ClientContract.DocumentResult>(`${V1}/documents`, { title: `Reload ${stamp()}`, body: 'Body\n' })).body.document
   await signIn(page, app)
   await dirtyEdit(page, app.url, doc.id, 'Reload guarded')
   // reload/ปิดแท็บ: หน้าเว็บขอให้ browser ถามก่อน (ยกเลิก beforeunload) เฉพาะตอนมีสิ่งที่ยังไม่บันทึก
@@ -75,7 +77,7 @@ test('saving clears the guard, and reload or closing the tab is guarded only whi
 })
 
 test('signing out with unsaved changes asks first', async ({ app, owner, page }) => {
-  const doc = (await owner.post(`${V1}/documents`, { title: `Sign out ${stamp()}`, body: 'Body\n' })).body.document
+  const doc = (await owner.post<ClientContract.DocumentResult>(`${V1}/documents`, { title: `Sign out ${stamp()}`, body: 'Body\n' })).body.document
   await signIn(page, app)
   await dirtyEdit(page, app.url, doc.id)
   await signOut(page)

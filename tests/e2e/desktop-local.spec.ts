@@ -1,3 +1,5 @@
+import type { Task } from '../../src/shared/contracts'
+import type * as Contract from '../../src/shared/contracts'
 import AxeBuilder from '@axe-core/playwright'
 import { FakeNativeCore } from './desktop-bridge'
 import { expect, test } from './fixtures'
@@ -398,7 +400,7 @@ test.describe('Alice Desktop with Local workspaces', () => {
 
     // Codex รับงานไปหนึ่งชิ้น แล้วคนปิด Codex จาก Settings
     const ws = listWorkspaces(home)[0]
-    const created = native.runCli(['task', 'create', '--workspace', ws.id, '--title', 'Codex has this', '--status', 'ready'])
+    const created = native.runCli<Task>(['task', 'create', '--workspace', ws.id, '--title', 'Codex has this', '--status', 'ready'])
     native.runCli(['--as', 'codex', '--workspace', ws.id, 'task', 'claim', created.id])
     await page.getByRole('button', { name: 'Switch workspace' }).click()
     const agents = page.getByRole('region', { name: 'Agents on this computer' })
@@ -408,7 +410,7 @@ test.describe('Alice Desktop with Local workspaces', () => {
     await page.getByRole('button', { name: 'Unassign them in personal' }).click()
     await expect(page.getByText('still assigned to Codex')).toHaveCount(0)
     await expect(agents.getByRole('button', { name: 'Enable Codex' })).toBeVisible()
-    const task = native.runCli(['task', 'show', created.id, '--workspace', ws.id])
+    const task = native.runCli<Task>(['task', 'show', created.id, '--workspace', ws.id])
     expect(task.assignee).toBeNull()
   })
 
@@ -473,7 +475,7 @@ test.describe('Alice Desktop with Local workspaces', () => {
     await page.getByRole('button', { name: 'Add server' }).click()
     await page.getByRole('button', { name: 'Sign in with browser' }).click()
     await expect(page.getByLabel('Sign-in code')).toBeVisible()
-    await owner.post('/client/v1/device/approve', { userCode: native.pendingUserCode })
+    await owner.post<{ session: Contract.ClientSessionInfo }>('/client/v1/device/approve', { userCode: native.pendingUserCode })
     // กลับเข้า onboarding ขั้นที่ 3 หลัง sign in
     await expect(page.getByRole('heading', { name: 'You’re connected' })).toBeFocused({ timeout: 15_000 })
     await expect(page.getByText('Step 3 of 4')).toBeVisible()
@@ -483,7 +485,7 @@ test.describe('Alice Desktop with Local workspaces', () => {
     await expect(page.getByRole('textbox', { name: 'New task' }).first()).toBeFocused({ timeout: 15_000 })
     await page.keyboard.type('First team task')
     await page.keyboard.press('Enter')
-    await expect.poll(async () => ((await owner.get('/client/v1/tasks?q=First%20team')).body.items as unknown[]).length).toBe(1)
+    await expect.poll(async () => ((await owner.get<Contract.Page<Contract.Task>>('/client/v1/tasks?q=First%20team')).body.items as unknown[]).length).toBe(1)
     await page.getByRole('button', { name: 'Done, connect an agent' }).click()
     // บน server: คู่มือ MCP ของหน้า Agents (ไม่ใช่ของ Local)
     await expect(page.getByRole('heading', { name: 'Connect an agent' })).toBeVisible()

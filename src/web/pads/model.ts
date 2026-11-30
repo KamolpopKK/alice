@@ -1,5 +1,5 @@
 import type { Task, TaskStatus } from '../../shared/contracts'
-import type { PadBlock, PadBlockType, PadMentionInfo, PadSegment, PadTaskCandidate } from '../../shared/pads'
+import type { PadBlock, PadBlockResult, PadBlockType, PadMentionInfo, PadSegment, PadTaskCandidate } from '../../shared/pads'
 import { AliceClientError, type AliceClient } from '../../client'
 import type { OutboxPayload } from './outbox'
 import {
@@ -488,7 +488,7 @@ export class PadModel {
       return this.pump()
     }
     try {
-      const res = await this.client.call<any>(op.request.method, op.request.path, { body: op.request.body })
+      const res = await this.client.call<Partial<PadBlockResult> & { blocks?: PadBlock[]; task?: Task }>(op.request.method, op.request.path, { body: op.request.body })
       this.inflight = null
       if (this.offline) {
         this.offline = false
@@ -554,7 +554,7 @@ export class PadModel {
     this.emit()
   }
 
-  private applyResult(op: Op, res: any): void {
+  private applyResult(op: Op, res: Partial<PadBlockResult> & { blocks?: PadBlock[]; task?: Task }): void {
     const setFromServer = (key: string, block: PadBlock) => {
       if (!this.tree.has(key)) {
         // block ถูกลบในเครื่องระหว่างที่ create กำลังส่ง: จำ id ไว้ให้ delete ที่ตามมา

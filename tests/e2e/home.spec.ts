@@ -1,3 +1,6 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as PadContract from '../../src/shared/pads'
+import type * as ClientContract from '../../src/client/client'
 import AxeBuilder from '@axe-core/playwright'
 import { agentClient, createAgent } from '../helpers/client'
 import { expect, signIn, test } from './fixtures'
@@ -7,13 +10,13 @@ const V1 = '/client/v1'
 const HOME_HEADING = /^Good (morning|afternoon|evening), /
 
 test('Home summarises my real work, links each section to its source and shows agent activity', async ({ app, owner, page }) => {
-  const me = (await owner.get(`${V1}/auth/me`)).body.actor
+  const me = (await owner.get<{ actor: Contract.PublicActor; csrfToken: string | null; via?: string }>(`${V1}/auth/me`)).body.actor
   const stamp = Date.now().toString(36)
-  await owner.post(`${V1}/tasks`, { title: `Home in progress ${stamp}`, status: 'in_progress', assigneeId: me.id })
-  await owner.post(`${V1}/tasks`, { title: `Home blocked ${stamp}`, status: 'blocked', assigneeId: me.id })
+  await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: `Home in progress ${stamp}`, status: 'in_progress', assigneeId: me.id })
+  await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: `Home blocked ${stamp}`, status: 'blocked', assigneeId: me.id })
   const agent = await createAgent(owner, `Home Agent ${stamp}`)
-  const done = (await owner.post(`${V1}/tasks`, { title: `Agent work ${stamp}`, status: 'ready' })).body.task
-  await agentClient(app, agent).post(`/api/tasks/${done.id}/claim`, {})
+  const done = (await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: `Agent work ${stamp}`, status: 'ready' })).body.task
+  await agentClient(app, agent).post<ClientContract.TaskResult>(`/api/tasks/${done.id}/claim`, {})
 
   await signIn(page, app)
   await expect(page.getByRole('heading', { level: 1, name: HOME_HEADING })).toBeVisible()
@@ -48,8 +51,8 @@ test('the summary can be hidden and stays hidden on this device', async ({ app, 
 })
 
 test('Continue your pad opens the most recently updated pad, and quick create works from Home', async ({ app, owner, page }) => {
-  const pad = (await owner.post(`${V1}/pads`, { name: `Home pad ${Date.now().toString(36)}` })).body.pad
-  await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'text', content: [{ type: 'text', text: 'touch' }] })
+  const pad = (await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name: `Home pad ${Date.now().toString(36)}` })).body.pad
+  await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'text', content: [{ type: 'text', text: 'touch' }] })
   await signIn(page, app)
   await page.getByRole('link', { name: `Continue ${pad.name}` }).click()
   await expect(page).toHaveURL(new RegExp(`/pads/${pad.id}$`))
@@ -97,9 +100,9 @@ test('Waiting for you lists an agent’s approval request; deciding it on Home r
   const { connectMcp } = await import('../helpers/mcp')
   const stamp = Date.now().toString(36)
   const agent = await createAgent(owner, `Approval Agent ${stamp}`)
-  const task = (await owner.post(`${V1}/tasks`, { title: `Needs a yes ${stamp}`, status: 'ready' })).body.task
+  const task = (await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: `Needs a yes ${stamp}`, status: 'ready' })).body.task
   const mcp = await connectMcp(app.url, agent.token)
-  const asked = await mcp.ok('request_approval', { taskId: task.id, question: `Delete the staging data ${stamp}?` })
+  const asked = await mcp.ok<{ approval: Contract.ApprovalRequest }>('request_approval', { taskId: task.id, question: `Delete the staging data ${stamp}?` })
 
   await signIn(page, app)
   const waiting = page.getByRole('region', { name: /Waiting for you/ })
@@ -113,7 +116,7 @@ test('Waiting for you lists an agent’s approval request; deciding it on Home r
   await item.getByRole('button', { name: 'Approve' }).click()
   await expect(item).toHaveCount(0)
 
-  expect((await mcp.ok('get_approval', { id: asked.approval.id })).approval).toMatchObject({ status: 'approved', note: 'Keep a backup first', decidedBy: { displayName: 'Olivia Owner' } })
+  expect((await mcp.ok<{ approval: Contract.ApprovalRequest }>('get_approval', { id: asked.approval.id })).approval).toMatchObject({ status: 'approved', note: 'Keep a backup first', decidedBy: { displayName: 'Olivia Owner' } })
   await mcp.close()
   await page.goto(`${app.url}/tasks/${task.id}`)
   const approvals = page.getByRole('region', { name: 'Approvals' })

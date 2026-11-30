@@ -1,5 +1,7 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import type { Page } from '@playwright/test'
-import { expect, goTo, signIn, signOut, test } from './fixtures'
+import { expect, goTo, signIn, test } from './fixtures'
 
 /** Full-page document authoring: routes, entry points, link context, return paths and in-memory drafts. */
 const V1 = '/client/v1'
@@ -11,8 +13,8 @@ async function documentCount(owner: { get: (p: string) => Promise<{ body: { item
 }
 
 test('every Create and Edit entry opens a full page, and old links still work', async ({ app, owner, page }) => {
-  const task = (await owner.post(`${V1}/tasks`, { title: `Routes task ${stamp()}` })).body.task
-  const doc = (await owner.post(`${V1}/documents`, { title: `Routes doc ${stamp()}`, body: 'Body\n' })).body.document
+  const task = (await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: `Routes task ${stamp()}` })).body.task
+  const doc = (await owner.post<ClientContract.DocumentResult>(`${V1}/documents`, { title: `Routes doc ${stamp()}`, body: 'Body\n' })).body.document
   await signIn(page, app)
 
   await goTo(page, 'Documents')
@@ -45,7 +47,7 @@ test('every Create and Edit entry opens a full page, and old links still work', 
 })
 
 test('Create saves nothing until pressed, links to its task, opens the new document and Cancel returns', async ({ app, owner, page }) => {
-  const task = (await owner.post(`${V1}/tasks`, { title: `Link me ${stamp()}` })).body.task
+  const task = (await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: `Link me ${stamp()}` })).body.task
   await signIn(page, app)
   const before = await documentCount(owner)
   await page.goto(`${app.url}/tasks/${task.id}`)
@@ -65,7 +67,7 @@ test('Create saves nothing until pressed, links to its task, opens the new docum
   await page.getByRole('button', { name: 'Create document' }).click()
   await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible()
   const id = page.url().split('/').pop()!
-  const saved = (await owner.get(`${V1}/documents/${id}`)).body.document
+  const saved = (await owner.get<{ document: Contract.DocumentDetail }>(`${V1}/documents/${id}`)).body.document
   expect(saved).toMatchObject({ title, body: '', sourceUrl: 'https://example.com/spec' })
   expect(saved.links.tasks.map((t: { id: string }) => t.id)).toEqual([task.id])
 })
@@ -84,12 +86,12 @@ test('link targets and return paths from the address are checked', async ({ app,
 })
 
 test('leaving a draft asks first, and Stay keeps it', async ({ app, owner, page }) => {
-  const doc = (await owner.post(`${V1}/documents`, { title: `Draft stay ${stamp()}`, body: 'Original\n' })).body.document
+  const doc = (await owner.post<ClientContract.DocumentResult>(`${V1}/documents`, { title: `Draft stay ${stamp()}`, body: 'Original\n' })).body.document
   await signIn(page, app)
   await page.goto(`${app.url}/documents/${doc.id}/edit`)
   await titleField(page).fill('Unsaved title')
   await goTo(page, 'Tasks')
   await page.getByRole('dialog', { name: 'Discard unsaved changes?' }).getByRole('button', { name: 'Stay and keep editing' }).click()
   await expect(titleField(page)).toHaveValue('Unsaved title')
-  expect((await owner.get(`${V1}/documents/${doc.id}`)).body.document.title).toBe(doc.title)
+  expect((await owner.get<{ document: Contract.DocumentDetail }>(`${V1}/documents/${doc.id}`)).body.document.title).toBe(doc.title)
 })

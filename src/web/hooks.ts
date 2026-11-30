@@ -1,5 +1,4 @@
 import { useQuery } from '@tanstack/react-query'
-import type { ActivityEvent, Page, PublicActor, Task } from '../shared/contracts'
 import { client } from './api'
 
 export function useActors() {

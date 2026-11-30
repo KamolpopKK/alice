@@ -1,6 +1,7 @@
 import { expect, signIn, test } from './fixtures'
 
 test('member creates, edits, archives and restores a project', async ({ app, owner: _owner, page }) => {
+  void _owner
   await signIn(page, app)
   await page.getByRole('link', { name: 'Projects' }).click()
   await expect(page.getByRole('link', { name: 'Untitled' })).toBeVisible()
@@ -30,6 +31,7 @@ test('member creates, edits, archives and restores a project', async ({ app, own
 })
 
 test('the Untitled project cannot be renamed or archived from the UI', async ({ app, owner: _owner, page }) => {
+  void _owner
   await signIn(page, app)
   await page.goto(`${app.url}/projects`)
   await page.getByRole('link', { name: 'Untitled' }).click()
