@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import { execFileSync } from 'node:child_process'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startApp, type RunningApp } from '../helpers/app'
@@ -23,12 +25,12 @@ describe('Client API under Desktop/CLI session load', () => {
   beforeAll(async () => {
     app = await startApp({ env: { ALICE_DEVICE_RATE_LIMIT: '100000', ALICE_AUTH_RATE_LIMIT: '1000' } })
     owner = await bootstrapOwner(app)
-    for (let i = 0; i < 300; i++) await owner.post('/client/v1/tasks', { title: `Load task ${i}`, status: i % 3 === 0 ? 'ready' : 'backlog' })
+    for (let i = 0; i < 300; i++) await owner.post<ClientContract.TaskResult>('/client/v1/tasks', { title: `Load task ${i}`, status: i % 3 === 0 ? 'ready' : 'backlog' })
     for (let i = 0; i < CLIENT_BUDGETS.sessions; i++) {
       const anon = new HttpClient(app.url)
-      const start = (await anon.post('/client/v1/device/authorize', { clientKind: i % 2 ? 'cli' : 'desktop', clientName: 'Load', deviceName: `device-${i}`, clientVersion: '0.2.0' })).body
-      await owner.post('/client/v1/device/approve', { userCode: start.userCode })
-      const creds = (await anon.post('/client/v1/device/token', { deviceCode: start.deviceCode })).body
+      const start = (await anon.post<Contract.DeviceAuthorization>('/client/v1/device/authorize', { clientKind: i % 2 ? 'cli' : 'desktop', clientName: 'Load', deviceName: `device-${i}`, clientVersion: '0.2.0' })).body
+      await owner.post<{ session: Contract.ClientSessionInfo }>('/client/v1/device/approve', { userCode: start.userCode })
+      const creds = (await anon.post<Contract.ClientCredentials>('/client/v1/device/token', { deviceCode: start.deviceCode })).body
       const client = new HttpClient(app.url)
       client.bearer = creds.accessToken
       sessions.push({ client, refresh: creds.refreshToken })
@@ -44,7 +46,7 @@ describe('Client API under Desktop/CLI session load', () => {
       await Promise.all(
         sessions.map(async ({ client }) => {
           const t = performance.now()
-          const res = await client.get('/client/v1/tasks?limit=50&status=ready')
+          const res = await client.get<Contract.Page<Contract.Task>>('/client/v1/tasks?limit=50&status=ready')
           times.push(performance.now() - t)
           expect(res.status).toBe(200)
         }),
@@ -60,7 +62,7 @@ describe('Client API under Desktop/CLI session load', () => {
     const anon = new HttpClient(app.url)
     for (const s of sessions.slice(0, 50)) {
       const t = performance.now()
-      const res = await anon.post('/client/v1/auth/refresh', { refreshToken: s.refresh })
+      const res = await anon.post<Contract.ClientCredentials>('/client/v1/auth/refresh', { refreshToken: s.refresh })
       times.push(performance.now() - t)
       expect(res.status).toBe(200)
       s.refresh = res.body.refreshToken
@@ -73,7 +75,7 @@ describe('Client API under Desktop/CLI session load', () => {
   it('fans one change out to 100 live streams and stays within memory', async () => {
     const streams = await Promise.all(sessions.map((s) => openClientEvents(s.client)))
     const t = performance.now()
-    const id = (await owner.post('/client/v1/tasks', { title: 'Fan-out probe' })).body.task.id
+    const id = (await owner.post<ClientContract.TaskResult>('/client/v1/tasks', { title: 'Fan-out probe' })).body.task.id
     await Promise.all(streams.map((s) => s.waitFor((e) => e.event === 'invalidate' && e.data.id === id, 10_000)))
     const fanout = performance.now() - t
     console.log(`fan-out to ${streams.length} streams ${fanout.toFixed(1)} ms`)

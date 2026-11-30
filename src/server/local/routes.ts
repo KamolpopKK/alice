@@ -90,7 +90,10 @@ export function registerLocalRoutes(app: FastifyInstance, ctx: AppContext, local
   app.get('/local/v1/backups', async (req) => {
     requireLocalOwner(req)
     const paths = workspacePaths(local.root, ctx.workspaceId)
-    const backups = listBackups(paths).map(({ dir: _dir, ...b }) => b)
+    const backups = listBackups(paths).map(({ dir, ...b }) => {
+      void dir
+      return b
+    })
     return { backups, lastSuccess: backups[0]?.createdAt ?? null, diskUse: diskUse(paths.backups) }
   })
 
@@ -99,7 +102,8 @@ export function registerLocalRoutes(app: FastifyInstance, ctx: AppContext, local
     const paths = workspacePaths(local.root, ctx.workspaceId)
     const entry = await local.idle.protect(() => backupWorkspace(paths, 'manual', ctx.db))
     applyRetention(paths)
-    const { dir: _dir, ...backup } = entry
+    const { dir, ...backup } = entry
+    void dir
     return reply.status(201).send({ backup })
   })
 

@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startApp, type RunningApp } from '../helpers/app'
 import { HttpClient, OWNER, agentClient, bootstrapOwner, createAgent, inviteHuman, type AgentHandle } from '../helpers/client'
@@ -43,7 +45,7 @@ describe('CSRF', () => {
       const res = await fetch(`${app.url}/api/tasks`, { method: 'POST', ...init, body: init.headers['content-type'].includes('json') ? '{"title":"csrf"}' : 'title=csrf' })
       expect(res.status).toBe(403)
     }
-    expect((await owner.get('/api/tasks?q=csrf')).body.items).toHaveLength(0)
+    expect((await owner.get<Contract.Page<Contract.Task>>('/api/tasks?q=csrf')).body.items).toHaveLength(0)
   })
 })
 
@@ -56,11 +58,11 @@ describe('input abuse', () => {
     })
     expect(huge.status).toBe(413)
     expect((await huge.json()).error.code).toBe('PAYLOAD_TOO_LARGE')
-    expect((await owner.post('/api/tasks', { title: 't'.repeat(301) })).body.error.code).toBe('VALIDATION_ERROR')
-    expect((await owner.post('/api/tasks', { title: 'ok', description: 'd'.repeat(100_001) })).body.error.code).toBe('VALIDATION_ERROR')
-    expect((await owner.post('/api/tasks', { title: 'ok', labels: Array.from({ length: 21 }, (_, i) => `l${i}`) })).body.error.code).toBe('VALIDATION_ERROR')
-    expect((await owner.get(`/api/tasks?limit=100000`)).body.error.code).toBe('VALIDATION_ERROR')
-    expect((await owner.get(`/api/search?q=${'a'.repeat(201)}`)).body.error.code).toBe('VALIDATION_ERROR')
+    expect((await owner.post<{ error: { code: string; message: string; details?: unknown } }>('/api/tasks', { title: 't'.repeat(301) })).body.error.code).toBe('VALIDATION_ERROR')
+    expect((await owner.post<{ error: { code: string; message: string; details?: unknown } }>('/api/tasks', { title: 'ok', description: 'd'.repeat(100_001) })).body.error.code).toBe('VALIDATION_ERROR')
+    expect((await owner.post<{ error: { code: string; message: string; details?: unknown } }>('/api/tasks', { title: 'ok', labels: Array.from({ length: 21 }, (_, i) => `l${i}`) })).body.error.code).toBe('VALIDATION_ERROR')
+    expect((await owner.get<{ error: { code: string; message: string; details?: unknown } }>(`/api/tasks?limit=100000`)).body.error.code).toBe('VALIDATION_ERROR')
+    expect((await owner.get<{ error: { code: string; message: string; details?: unknown } }>(`/api/search?q=${'a'.repeat(201)}`)).body.error.code).toBe('VALIDATION_ERROR')
     const malformed = await fetch(`${app.url}/api/tasks`, {
       method: 'POST',
       headers: { cookie: owner.cookie!, 'x-csrf-token': owner.csrfToken!, 'content-type': 'application/json' },
@@ -72,7 +74,7 @@ describe('input abuse', () => {
 
   it('stores Markdown verbatim (rendering is escaped client-side) and never reflects it as HTML', async () => {
     const xss = '<script>alert(1)</script><img src=x onerror=alert(2)>[x](javascript:alert(3))'
-    const res = await owner.post('/api/tasks', { title: 'XSS probe', description: xss })
+    const res = await owner.post<ClientContract.TaskResult>('/api/tasks', { title: 'XSS probe', description: xss })
     expect(res.headers.get('content-type')).toContain('application/json')
     expect(res.body.task.description).toBe(xss)
   })
@@ -96,9 +98,9 @@ describe('rate limiting', () => {
 
 describe('owner-only operations and protected invariants', () => {
   it('rejects every owner-only operation for members and agents', async () => {
-    const someAgent = (await owner.get('/api/agents')).body.items[0]
+    const someAgent = (await owner.get<{ items: ClientContract.AgentRow[] }>('/api/agents')).body.items[0]
     const tokenId = someAgent.tokens[0].id
-    const invite = (await owner.post('/api/invites', {})).body.invite
+    const invite = (await owner.post<{ invite: Contract.InviteInfo; url: string }>('/api/invites', {})).body.invite
     const ops: Array<[string, string, unknown?]> = [
       ['GET', '/api/invites'],
       ['POST', '/api/invites', {}],
@@ -112,31 +114,31 @@ describe('owner-only operations and protected invariants', () => {
     ]
     for (const client of [member, agentClient(app, agent)]) {
       for (const [method, url, body] of ops) {
-        const res = await client.request(method, url, body)
+        const res = await client.request<{ error: { code: string; message: string; details?: unknown } }>(method, url, body)
         expect(res.status, `${method} ${url}`).toBe(403)
         expect(res.body.error.code).toBe('FORBIDDEN')
       }
     }
     // ไม่มีอะไรเปลี่ยน
-    expect((await owner.get('/api/agents')).body.items.find((a: any) => a.id === someAgent.id).deactivatedAt).toBeNull()
+    expect((await owner.get<{ items: ClientContract.AgentRow[] }>('/api/agents')).body.items.find((a) => a.id === someAgent.id)!.deactivatedAt).toBeNull()
   })
 
   it('keeps the system project protected and identity bootstrap single-use', async () => {
-    const untitled = (await member.get('/api/projects')).body.items[0]
+    const untitled = (await member.get<{ items: Contract.Project[] }>('/api/projects')).body.items[0]
     expect(untitled.isSystem).toBe(true)
-    expect((await member.patch(`/api/projects/${untitled.id}`, { name: 'Mine' })).body.error.code).toBe('PROTECTED_RESOURCE')
-    expect((await member.post(`/api/projects/${untitled.id}/archive`)).body.error.code).toBe('PROTECTED_RESOURCE')
-    const again = await new HttpClient(app.url).post('/api/auth/bootstrap', { bootstrapToken: app.env.ALICE_BOOTSTRAP_TOKEN, ...OWNER, username: 'evil' })
+    expect((await member.patch<{ error: { code: string; message: string; details?: unknown } }>(`/api/projects/${untitled.id}`, { name: 'Mine' })).body.error.code).toBe('PROTECTED_RESOURCE')
+    expect((await member.post<{ error: { code: string; message: string; details?: unknown } }>(`/api/projects/${untitled.id}/archive`)).body.error.code).toBe('PROTECTED_RESOURCE')
+    const again = await new HttpClient(app.url).post<{ error: { code: string; message: string; details?: unknown } }>('/api/auth/bootstrap', { bootstrapToken: app.env.ALICE_BOOTSTRAP_TOKEN, ...OWNER, username: 'evil' })
     expect(again.body.error.code).toBe('INVALID_STATE')
   })
 })
 
 describe('secret hygiene', () => {
   it('never writes passwords, tokens, cookies or invite links to logs', async () => {
-    const invite = (await owner.post('/api/invites', {})).body.url as string
+    const invite = (await owner.post<{ invite: Contract.InviteInfo; url: string }>('/api/invites', {})).body.url as string
     await fetch(invite) // เปิดลิงก์เชิญ: log ต้องไม่มี token
-    await agentClient(app, agent).get('/api/auth/me')
-    await new HttpClient(app.url).post('/api/auth/login', { username: 'owner', password: OWNER.password })
+    await agentClient(app, agent).get<{ actor: Contract.PublicActor; csrfToken: string | null; via?: string }>('/api/auth/me')
+    await new HttpClient(app.url).post<ClientContract.SignedIn>('/api/auth/login', { username: 'owner', password: OWNER.password })
     await new Promise((r) => setTimeout(r, 200))
     const logs = app.output()
     expect(logs).toContain('/invite/[redacted]')

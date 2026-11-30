@@ -1,3 +1,4 @@
+import type * as Contract from '../../src/shared/contracts'
 import { expect, test } from './fixtures'
 
 test('favicon, Apple touch icon, manifest and metadata resolve from the production build', async ({ app, page, request }) => {
@@ -63,7 +64,7 @@ test('sign-in, setup and invite greet with the approved line, one logo name and 
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect(page.getByRole('alert')).toHaveText('Username or password is incorrect')
 
-  const invite = (await owner.post('/api/invites', { note: 'brand' })).body.url as string
+  const invite = (await owner.post<{ invite: Contract.InviteInfo; url: string }>('/api/invites', { note: 'brand' })).body.url as string
   await page.goto(invite)
   await expect(page.getByText(COPY.invite, { exact: true })).toBeVisible()
   await page.goto(`${app.url}/invite/not-a-real-token`)

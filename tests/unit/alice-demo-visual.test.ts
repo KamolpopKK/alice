@@ -1,3 +1,4 @@
+import type { StageBinding } from '../helpers/demo-types'
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -10,7 +11,7 @@ const tailored = (count = 2) => Array.from({ length: count }, (_, i) => ({ ...st
 describe('visual direction choices', () => {
   it('offers six/seven meaningful directions and accepts explicit or hybrid direction without another choice', () => {
     for (const n of [2, 3]) expect(directionChoices({ tailored: tailored(n) }).choices).toHaveLength(4 + n)
-    expect(new Set(stylePresets.map((d: any) => d.visual.layout)).size).toBe(4)
+    expect(new Set(stylePresets.map((d: { visual: { layout: string } }) => d.visual.layout)).size).toBe(4)
     expect(directionChoices({ selected: 'editorial' })).toMatchObject({ needsChoice: false, choices: [], selected: { key: 'editorial' } })
     const hybrid = tailored()[0]
     expect(directionChoices({ selected: hybrid }).selected).toEqual(hybrid)
@@ -28,7 +29,7 @@ describe('visual direction choices', () => {
     fs.symlinkSync(path.resolve('node_modules'), path.join(root, 'node_modules'))
     const result = await generateDirectionGallery(root, { tailored: tailored(3), context: { title: 'ทีมและ agent', onScreenText: 'บริบทร่วมกัน → SDLC → ผลงานที่ตรวจแล้ว' } })
     expect(result.choices).toHaveLength(7)
-    const images = result.choices.map((d: any) => fs.readFileSync(path.join(root, d.image)))
+    const images = result.choices.map((d: { image: string }) => fs.readFileSync(path.join(root, d.image)))
     expect(new Set(images.map((b: Buffer) => b.toString('base64'))).size).toBe(7)
     expect(fs.readFileSync(path.join(root, result.gallery), 'utf8')).toContain('Exploratory drafts')
     expect(fs.existsSync(path.join(root, 'media/audio'))).toBe(false)
@@ -47,11 +48,11 @@ const sampleJob = () => {
   fs.symlinkSync(path.resolve('node_modules'), path.join(root, 'node_modules'))
   const source = snapshotSource({ id: 'doc_demo', title: 'Story', body: 'ไทย API context', revision: 1 })
   const visual = structuredClone(stylePresets[2].visual)
-  const m: any = { version: 2, source, purpose: 'sample', visual, review: { mode: 'images', sceneId: 's1', start: 0 }, render: { seed: 1, localTime: true, toolVersions: { chromium: 'fixture' } },
+  const m = { version: 2, source, purpose: 'sample', visual, review: { mode: 'images', sceneId: 's1', start: 0 }, render: { seed: 1, localTime: true, toolVersions: { chromium: 'fixture' } },
     video: { width: 640, height: 360, fps: 10 }, narration: null, subtitles: false, scenes: [{ id: 's1', title: 'บริบทร่วมกัน', onScreenText: 'SDLC และ API', html: 'scene.html', type: 'html', start: 0, duration: 8, dependencies: [] }] }
   fs.writeFileSync(path.join(root, 'scene.html'), directionSceneHtml(visual, m.scenes[0]))
   writeJson(root, 'source.json', source)
-  const options = { readSource: async () => source, authorize: async (b: any) => ({ stage: b.stage, sourceHash: b.source.hash, inputHash: b.inputHash, reference: 'controlled fixture, simulated sample consent only' }) }
+  const options = { readSource: async () => source, authorize: async (b: StageBinding) => ({ stage: b.stage, sourceHash: b.source.hash, inputHash: b.inputHash, reference: 'controlled fixture, simulated sample consent only' }) }
   return { root, m, options }
 }
 

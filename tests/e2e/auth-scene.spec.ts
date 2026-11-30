@@ -1,3 +1,4 @@
+import type * as Contract from '../../src/shared/contracts'
 import { expect, test, type Page } from '@playwright/test'
 import { startApp, type RunningApp } from '../helpers/app'
 import { bootstrapOwner } from '../helpers/client'
@@ -11,7 +12,7 @@ test.beforeAll(async () => {
   app = await startApp()
   fresh = await startApp()
   const owner = await bootstrapOwner(app)
-  inviteUrl = (await owner.post('/client/v1/invites', { note: 'scene' })).body.url
+  inviteUrl = (await owner.post<{ invite: Contract.InviteInfo; url: string }>('/client/v1/invites', { note: 'scene' })).body.url
 })
 test.afterAll(async () => {
   await app?.stop()

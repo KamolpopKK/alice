@@ -12,11 +12,11 @@ export function inspectDb<T>(app: RunningApp, fn: (db: Database.Database) => T):
   }
 }
 
-export function activityFor(app: RunningApp, resourceId: string): Array<{ verb: string; actor_id: string | null; data: any }> {
+export function activityFor<T = Record<string, unknown>>(app: RunningApp, resourceId: string): Array<{ verb: string; actor_id: string | null; data: T }> {
   return inspectDb(app, (db) =>
-    (db.prepare('SELECT verb, actor_id, data FROM activity_events WHERE resource_id = ? ORDER BY seq').all(resourceId) as any[]).map((r) => ({
+    (db.prepare('SELECT verb, actor_id, data FROM activity_events WHERE resource_id = ? ORDER BY seq').all(resourceId) as Array<{ verb: string; actor_id: string | null; data: string }>).map((r) => ({
       ...r,
-      data: JSON.parse(r.data),
+      data: JSON.parse(r.data) as T,
     })),
   )
 }

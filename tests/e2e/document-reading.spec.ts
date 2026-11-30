@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import AxeBuilder from '@axe-core/playwright'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -38,9 +40,9 @@ const duplicateIds = (page: Page) =>
   })
 
 test('the focus reader opens over a saved document, scrolls headings in place and returns to the same spot @mobile', async ({ app, owner, page }, info) => {
-  const created = (await owner.post('/api/documents', { title: 'Reading fixture', body: 'placeholder' })).body.document
-  const doc = (await owner.patch(`/api/documents/${created.id}`, { body: readingBody(created.id) })).body.document
-  const before = (await owner.get(`/api/documents/${doc.id}`)).body.document
+  const created = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Reading fixture', body: 'placeholder' })).body.document
+  const doc = (await owner.patch<ClientContract.DocumentResult>(`/api/documents/${created.id}`, { body: readingBody(created.id) })).body.document
+  const before = (await owner.get<{ document: Contract.DocumentDetail }>(`/api/documents/${doc.id}`)).body.document
   const writes: string[] = []
   page.on('request', (r) => {
     if (r.method() !== 'GET' && /\/(client\/v1|api)\/documents/.test(r.url())) writes.push(`${r.method()} ${r.url()}`)
@@ -117,14 +119,14 @@ test('the focus reader opens over a saved document, scrolls headings in place an
 
   // อ่านอย่างเดียว: ไม่มีการเขียน และ body/revision/review/relations เท่าเดิม
   expect(writes).toEqual([])
-  const after = (await owner.get(`/api/documents/${doc.id}`)).body.document
-  for (const key of ['body', 'revision', 'status', 'reviewedRevision', 'reviewedAt', 'relations', 'updatedAt'] as const) expect(after[key]).toEqual(before[key])
+  const after = (await owner.get<{ document: Contract.DocumentDetail }>(`/api/documents/${doc.id}`)).body.document
+  for (const key of ['body', 'revision', 'status', 'reviewedRevision', 'reviewedAt', 'relations', 'updatedAt'] as const) expect(Reflect.get(after, key)).toEqual(Reflect.get(before, key))
   fs.writeFileSync(path.join(EVIDENCE, `read-only-${info.project.name}.json`), JSON.stringify({ id: doc.id, writes, before: { revision: before.revision, status: before.status, updatedAt: before.updatedAt }, after: { revision: after.revision, status: after.status, updatedAt: after.updatedAt } }, null, 2))
 })
 
 test('links to other documents leave the reader through the normal router, and compact previews nest above it', async ({ app, owner, page }) => {
-  const target = (await owner.post('/api/documents', { title: 'Reader link target', body: '# Target\n\nTarget body.' })).body.document
-  const source = (await owner.post('/api/documents', { title: 'Reader link source', body: `Read [the target](/documents/${target.id}) next.` })).body.document
+  const target = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Reader link target', body: '# Target\n\nTarget body.' })).body.document
+  const source = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Reader link source', body: `Read [the target](/documents/${target.id}) next.` })).body.document
   await signIn(page, app)
   await page.goto(`${app.url}/documents/${source.id}`)
   await page.getByRole('button', { name: 'Focus reader', exact: true }).click()
@@ -151,9 +153,9 @@ test('links to other documents leave the reader through the normal router, and c
 })
 
 test('the reader is offered only for documents with content and stays out of History', async ({ app, owner, page }) => {
-  const empty = (await owner.post('/api/documents', { title: 'Source only', body: '', sourceUrl: 'https://example.com/spec' })).body.document
-  const doc = (await owner.post('/api/documents', { title: 'History reader', body: 'First body.' })).body.document
-  await owner.patch(`/api/documents/${doc.id}`, { body: 'Second body.' })
+  const empty = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Source only', body: '', sourceUrl: 'https://example.com/spec' })).body.document
+  const doc = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'History reader', body: 'First body.' })).body.document
+  await owner.patch<ClientContract.DocumentResult>(`/api/documents/${doc.id}`, { body: 'Second body.' })
   await signIn(page, app)
   await page.goto(`${app.url}/documents/${empty.id}`)
   await expect(page.getByText('This document only references its source.')).toBeVisible()
@@ -202,7 +204,7 @@ function wideTable() {
 
 test('wide tables scroll inside their own region on the page and in the reader @mobile', async ({ app, owner, page }, info) => {
   const body = `# Wide table\n\nIntro paragraph.\n\n${wideTable()}\n\n| Short | Table |\n| --- | --- |\n| a | b |\n\nAfter the table.`
-  const doc = (await owner.post('/api/documents', { title: 'Wide table fixture', body })).body.document
+  const doc = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Wide table fixture', body })).body.document
   await signIn(page, app)
   await page.goto(`${app.url}/documents/${doc.id}`)
   const regions = page.getByRole('region', { name: 'Table, scrolls sideways when wide', exact: true })
@@ -281,5 +283,5 @@ test('wide tables scroll inside their own region on the page and in the reader @
   expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')).toEqual([])
   await page.keyboard.press('Escape')
   await expect(reader).toHaveCount(0)
-  expect((await owner.get(`/api/documents/${doc.id}`)).body.document.body).toBe(body)
+  expect((await owner.get<{ document: Contract.DocumentDetail }>(`/api/documents/${doc.id}`)).body.document.body).toBe(body)
 })

@@ -74,16 +74,15 @@ export class LocalSession {
   }
 
   authenticatedClient(): AliceClient {
-    const session = this
     const transport: Transport = {
-      async request(req: TransportRequest): Promise<TransportResponse> {
-        session.announce(req.method)
-        return (await session.node()).request(req)
+      request: async (req: TransportRequest): Promise<TransportResponse> => {
+        this.announce(req.method)
+        return (await this.node()).request(req)
       },
-      subscribe(after: number | null, handlers: EventHandlers) {
+      subscribe: (after: number | null, handlers: EventHandlers) => {
         let stop: (() => void) | null = null
         let cancelled = false
-        void session.node().then((t) => {
+        void this.node().then((t) => {
           if (!cancelled) stop = t.subscribe(after, handlers)
         }, () => handlers.onDisconnect())
         return () => {

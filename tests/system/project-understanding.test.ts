@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -48,12 +50,12 @@ it('persists linked system knowledge and a focused refresh without changing sour
   const app = await startApp()
   try {
     const owner = await bootstrapOwner(app)
-    const project = (await owner.post('/api/projects', { name: 'Fixture understanding' })).body.project
+    const project = (await owner.post<ClientContract.ProjectResult>('/api/projects', { name: 'Fixture understanding' })).body.project
     const create = async (title: string, body: string) => {
-      const result = await owner.post('/api/documents', { title, body, tags: ['project-knowledge'], searchKeywords: ['cancellation', 'refund'], status: 'draft' })
+      const result = await owner.post<ClientContract.DocumentResult>('/api/documents', { title, body, tags: ['project-knowledge'], searchKeywords: ['cancellation', 'refund'], status: 'draft' })
       expect(result.status, JSON.stringify(result.body)).toBe(201)
       expect(result.body.document.reviewedAt).toBeNull()
-      expect((await owner.post(`/api/documents/${result.body.document.id}/links`, { projectId: project.id })).status).toBe(200)
+      expect((await owner.post<ClientContract.LinkResult>(`/api/documents/${result.body.document.id}/links`, { projectId: project.id })).status).toBe(200)
       return result.body.document
     }
     const detail = await create('Payments detail', `Payments consumer.js handles order.cancelled; gateway.js configures an external refund URL. Gateway implementation and production use unknown. Baseline ${baselines[1]}; not rechecked during API-only refresh.`)
@@ -61,17 +63,17 @@ it('persists linked system knowledge and a focused refresh without changing sour
     const graph = await create('Fixture System graph', graphBody)
     const overview = await create('Fixture understanding', `Capability: cancellation → API cancel → order.cancelled → payments refund. API baseline ${baselines[0]}; payments baseline ${baselines[1]}. Found test command node --test in package.json, not executed. Conflict: README says order.deleted, routes.js says order.cancelled. Gateway unavailable. Tests/CI not inspected. Detail: ${detail.id}; graph: ${graph.id}.`)
     for (const target of [detail, graph]) {
-      expect((await owner.post(`/api/documents/${overview.id}/relations`, { targetId: target.id, type: 'references' })).status).toBe(200)
+      expect((await owner.post<ClientContract.DocumentRelationResult>(`/api/documents/${overview.id}/relations`, { targetId: target.id, type: 'references' })).status).toBe(200)
     }
-    const previousDetail = (await owner.get(`/api/documents/${detail.id}`)).body.document
+    const previousDetail = (await owner.get<{ document: Contract.DocumentDetail }>(`/api/documents/${detail.id}`)).body.document
     // Focused refresh describes the changed edge and retains the untouched payment evidence.
     const refreshed = graphBody.replace('order.cancelled event', 'order.cancelled.v2 producer; consumer migration unverified') + `\n## Refresh scope\nAPI inspected at unchanged HEAD ${baselines[0]} plus staged contract.json, unstaged routes.js and untracked new-consumer.js. Payments retained from ${baselines[1]}, not rechecked. Consumer compatibility unresolved. No claim of whole-system freshness.\n`
-    const updated = await owner.patch(`/api/documents/${graph.id}`, { body: refreshed })
+    const updated = await owner.patch<ClientContract.DocumentResult>(`/api/documents/${graph.id}`, { body: refreshed })
     expect(updated.body.document).toMatchObject({ id: graph.id, revision: 2, reviewedAt: null })
-    expect((await owner.get(`/api/documents/${detail.id}`)).body.document).toEqual(previousDetail)
-    const relations = (await owner.get(`/api/documents/${overview.id}/relations?direction=outgoing`)).body.items
+    expect((await owner.get<{ document: Contract.DocumentDetail }>(`/api/documents/${detail.id}`)).body.document).toEqual(previousDetail)
+    const relations = (await owner.get<Contract.Page<Contract.DocumentRelation>>(`/api/documents/${overview.id}/relations?direction=outgoing`)).body.items
     expect(relations.map((r: { document: { id: string } }) => r.document.id).sort()).toEqual([detail.id, graph.id].sort())
-    const found = await owner.get('/api/documents?q=cancellation&tag=project-knowledge')
+    const found = await owner.get<Contract.Page<Contract.DocumentSummary>>('/api/documents?q=cancellation&tag=project-knowledge')
     expect(found.status).toBe(200)
     expect(JSON.stringify(found.body)).toContain(graph.id)
 

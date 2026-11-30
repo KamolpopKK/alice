@@ -1,3 +1,4 @@
+import type { StageBinding } from '../helpers/demo-types'
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -44,12 +45,12 @@ import { writeJson } from '../../skill/alice-demo/demo-core.mjs'
 const v2 = () => ({ ...manifest(), version: 2, purpose: 'sample', visual: structuredClone(stylePresets[0].visual),
   review: { mode: 'video5', sceneId: 'html', start: 0 }, render: { seed: 12, localTime: true, toolVersions: { chromium: 'fixture' } },
   scenes: [{ ...manifest().scenes[0], dependencies: [] }] })
-const permit = async (b: any) => ({ stage: b.stage, sourceHash: b.source.hash, inputHash: b.inputHash, reference: 'controlled fixture, not user approval' })
+const permit = async (b: StageBinding) => ({ stage: b.stage, sourceHash: b.source.hash, inputHash: b.inputHash, reference: 'controlled fixture, not user approval' })
 
 describe('native time-derived motion', () => {
   it('renders repeated and out-of-order frames identically for every motion vocabulary', async () => {
     const root = setup(), m = v2()
-    const evidence: any[] = []
+    const evidence: Array<Record<string, unknown>> = []
     for (const motion of ['reveal', 'stagger', 'focus', 'handoff', 'none']) {
       const visual = { ...m.visual, motion }
       fs.writeFileSync(path.join(root, 'scene.html'), directionSceneHtml(visual, { ...m.scenes[0], duration: 5, seed: 12 }))
@@ -87,7 +88,7 @@ describe('native time-derived motion', () => {
 
 describe('approved dependency-aware HTML reuse', () => {
   it('rebinds unchanged frames to fresh source and invalidates only affected dependencies', async () => {
-    const root = setup(), m: any = v2(), matrix: any[] = []
+    const root = setup(), m = v2(), matrix: Array<Record<string, unknown>> = []
     writeJson(root, 'source.json', m.source)
     m.scenes.push({ ...m.scenes[0], id: 'second', start: 0.4, title: 'Second' })
     const options = { readSource: async () => m.source, authorize: permit }

@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as PadContract from '../../src/shared/pads'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { clientEventSchema } from '../../src/shared/contracts'
 import { CLIENT_CAPABILITIES } from '../../src/shared/version'
@@ -35,12 +37,12 @@ describe('Task Pads: cross-surface privacy and compatibility', () => {
     const memberStream = await openClientEvents(member)
     const legacy = await openEvents(member)
 
-    padId = (await owner.post(`${V1}/pads`, { name: `Board prep ${SECRET}` })).body.pad.id
-    headingId = (await owner.post(`${V1}/pads/${padId}/blocks`, { type: 'heading', content: [{ type: 'text', text: `Agenda ${SECRET}` }] })).body.block.id
-    await owner.post(`${V1}/pads/${padId}/blocks`, { type: 'text', parentId: headingId, content: [{ type: 'text', text: `Private context ${SECRET}` }] })
-    const block = (await owner.post(`${V1}/pads/${padId}/blocks`, { type: 'task', parentId: headingId, title: 'Prepare the board deck' })).body.block
-    taskId = block.task.id
-    await owner.patch(`${V1}/pads/${padId}/blocks/${block.id}`, { description: 'Slides 1-12' })
+    padId = (await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name: `Board prep ${SECRET}` })).body.pad.id
+    headingId = (await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${padId}/blocks`, { type: 'heading', content: [{ type: 'text', text: `Agenda ${SECRET}` }] })).body.block.id
+    await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${padId}/blocks`, { type: 'text', parentId: headingId, content: [{ type: 'text', text: `Private context ${SECRET}` }] })
+    const block = (await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${padId}/blocks`, { type: 'task', parentId: headingId, title: 'Prepare the board deck' })).body.block
+    taskId = block.task!.id
+    await owner.patch<PadContract.PadBlockResult>(`${V1}/pads/${padId}/blocks/${block.id}`, { description: 'Slides 1-12' })
     await ownerEvents.waitFor((e) => e.event === 'invalidate' && e.data.kind === 'pad_block' && e.data.id === block.id)
     await memberStream.waitFor((e) => e.event === 'invalidate' && e.data.id === taskId)
     await legacy.waitForResource('task', taskId)
@@ -63,37 +65,37 @@ describe('Task Pads: cross-surface privacy and compatibility', () => {
   })
 
   it('keeps Pad identifiers and content away from another human on every HTTP path', async () => {
-    expect((await member.get(`${V1}/pads/${padId}`)).status).toBe(404)
-    expect((await member.get(`${V1}/pads/${padId}/blocks`)).status).toBe(404)
-    expect((await member.get(`${V1}/pads?archived=all`)).body.items).toEqual([])
-    expect((await member.get(`${V1}/pad-search?q=${SECRET}`)).body.items).toEqual([])
-    expect((await member.get(`${V1}/search?q=${SECRET}`)).body.items).toEqual([])
-    expect(JSON.stringify((await member.get(`${V1}/pads/export`)).body.pads)).toBe('[]')
-    const activity = JSON.stringify((await member.get(`${V1}/activity?limit=200`)).body)
+    expect((await member.get<{ pad: PadContract.Pad }>(`${V1}/pads/${padId}`)).status).toBe(404)
+    expect((await member.get<PadContract.PadBlockPage>(`${V1}/pads/${padId}/blocks`)).status).toBe(404)
+    expect((await member.get<Contract.Page<PadContract.Pad>>(`${V1}/pads?archived=all`)).body.items).toEqual([])
+    expect((await member.get<Contract.Page<PadContract.PadSearchResult>>(`${V1}/pad-search?q=${SECRET}`)).body.items).toEqual([])
+    expect((await member.get<Contract.Page<Contract.SearchResult>>(`${V1}/search?q=${SECRET}`)).body.items).toEqual([])
+    expect(JSON.stringify((await member.get<PadContract.PadExport>(`${V1}/pads/export`)).body.pads)).toBe('[]')
+    const activity = JSON.stringify((await member.get<Contract.Page<Contract.ActivityEvent>>(`${V1}/activity?limit=200`)).body)
     expect(activity).not.toContain(SECRET)
     expect(activity).not.toContain(headingId)
     // ข้อมูล task เป็นของ workspace ตามปกติ
-    expect((await member.get(`${V1}/tasks/${taskId}`)).body.task).toMatchObject({ title: 'Prepare the board deck', description: 'Slides 1-12' })
+    expect((await member.get<{ task: Contract.Task }>(`${V1}/tasks/${taskId}`)).body.task).toMatchObject({ title: 'Prepare the board deck', description: 'Slides 1-12' })
     // แม้แต่ owner ก็ไม่มีเส้นทาง /api สำหรับ Pad
-    expect((await owner.get(`/api/pads`)).status).toBe(404)
+    expect((await owner.get<Contract.Page<PadContract.Pad>>(`/api/pads`)).status).toBe(404)
   })
 
   it('gives agents ordinary task access and no Pad surface over MCP', async () => {
     const tools = (await mcp.client.listTools()).tools.map((t) => t.name)
     expect(tools.filter((t) => /pad/i.test(t))).toEqual([])
-    const listed = JSON.stringify(await mcp.ok('list_tasks', {}))
+    const listed = JSON.stringify(await mcp.ok<Contract.Page<Contract.Task>>('list_tasks', {}))
     expect(listed).toContain('Prepare the board deck')
     expect(listed).not.toContain(SECRET)
-    const searched = JSON.stringify(await mcp.ok('search', { q: SECRET }))
+    const searched = JSON.stringify(await mcp.ok<Contract.Page<Contract.SearchResult>>('search', { q: SECRET }))
     expect(searched).not.toContain(SECRET)
     expect(searched).not.toContain(padId)
-    const task = JSON.stringify(await mcp.ok('get_task', { id: taskId }))
+    const task = JSON.stringify(await mcp.ok<{ task: Contract.Task }>('get_task', { id: taskId }))
     expect(task).not.toContain(SECRET)
     // agent token ใช้ Client API ไม่ได้เลย
     const bot = new HttpClient(app.url)
     bot.bearer = agent.token
-    expect((await bot.get(`${V1}/pads`)).status).toBe(401)
-    expect((await bot.get(`${V1}/pad-search?q=${SECRET}`)).status).toBe(401)
+    expect((await bot.get<Contract.Page<PadContract.Pad>>(`${V1}/pads`)).status).toBe(401)
+    expect((await bot.get<Contract.Page<PadContract.PadSearchResult>>(`${V1}/pad-search?q=${SECRET}`)).status).toBe(401)
   })
 
   it('offers no CLI Pad command, while the CLI sees Pad-created tasks', async () => {
@@ -119,12 +121,12 @@ describe('Task Pads: cross-surface privacy and compatibility', () => {
   })
 
   it('negotiates task-pads as an additive capability without changing the protocol version', async () => {
-    const info = (await new HttpClient(app.url).get(`${V1}/info`)).body
+    const info = (await new HttpClient(app.url).get<Contract.ServerInfo>(`${V1}/info`)).body
     expect(info.clientApi).toMatchObject({ current: 1, minimum: 1 })
     expect(info.capabilities).toEqual([...CLIENT_CAPABILITIES])
     expect(info.capabilities).toContain('task-pads')
     // client รุ่นเก่าที่ส่ง header v1 ยังใช้ route เดิมได้ทั้งหมด
-    const old = await member.request('GET', `${V1}/tasks`, undefined, { 'alice-client-api': '1', 'alice-client': 'alice-cli/0.2.0' })
+    const old = await member.request<Contract.Page<Contract.Task>>('GET', `${V1}/tasks`, undefined, { 'alice-client-api': '1', 'alice-client': 'alice-cli/0.2.0' })
     expect(old.status).toBe(200)
   })
 })

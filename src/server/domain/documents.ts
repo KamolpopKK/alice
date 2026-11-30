@@ -125,7 +125,8 @@ function linkedProjects(db: DB, documentId: string): ProjectRef[] {
 }
 
 export function toDetail(db: DB, row: DocRow): DocumentDetail {
-  const { excerpt: _excerpt, ...summary } = toSummary(row, db)
+  const { excerpt, ...summary } = toSummary(row, db)
+  void excerpt
   return {
     ...summary,
     body: row.body,
@@ -357,7 +358,15 @@ export function listRevisions(ctx: AppContext, id: string, options: { cursor?: s
       `SELECT r.*, ${actorCols('a', 'created_by')} FROM document_revisions r JOIN actors a ON a.id = r.created_by
        WHERE r.document_id = ? AND r.number < ? ORDER BY r.number DESC LIMIT ?`,
     )
-    .all(id, before, limit + 1) as Array<Record<string, any>>
+    .all(id, before, limit + 1) as Array<Record<string, unknown> & {
+      id: string
+      number: number
+      title: string
+      body: string
+      source_url: string | null
+      restored_from: number | null
+      created_at: string
+    }>
   const page = rows.slice(0, limit)
   return {
     items: page.map((r) => ({

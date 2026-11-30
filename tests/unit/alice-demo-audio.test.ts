@@ -1,3 +1,4 @@
+import type { StageBinding } from '../helpers/demo-types'
 import fs from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { testDir } from '../helpers/tmp'
@@ -6,7 +7,7 @@ import { snapshotSource, jobPath, runTool, probe } from '../../skill/alice-demo/
 // @ts-expect-error standalone distributable
 import { generateSample, generateNarration, listVoices, measureSpeech } from '../../skill/alice-demo/demo-audio.mjs'
 
-const manifest = (provider = 'gtts') => ({ version: 1, source: snapshotSource({ id: 'doc_demo', title: 'Story', body: 'ไทย', revision: 1 }), video: { width: 1920, height: 1080, fps: 30 }, subtitles: true, narration: { provider, language: 'th', ...(provider === 'edge-tts' ? { voice: 'th-TH-RealVoice', rate: '+5%' } : {}) }, scenes: [{ id: 's1', title: 'Opening', type: 'html', html: 'scene.html', start: 0, duration: 10, cues: [{ id: 'c1', text: 'Alice สวัสดี' }] }] })
+const manifest = (provider = 'gtts') => ({ version: 1, source: snapshotSource({ id: 'doc_demo', title: 'Story', body: 'ไทย', revision: 1 }), video: { width: 1920, height: 1080, fps: 30 }, subtitles: true, narration: { provider, language: 'th', ...(provider === 'edge-tts' ? { voice: 'th-TH-RealVoice', rate: '+5%' } : {}) }, scenes: [{ id: 's1', title: 'Opening', type: 'html', html: 'scene.html', start: 0, duration: 10, cues: [{ id: 'c1', text: 'Alice สวัสดี' } as { id: string; text: string; audio?: string }] }] })
 const measure = async (_file: string, duration: number) => ({ speechStart: 0.1, speechEnd: duration - 0.1 })
 const inspect = async () => ({ duration: 2, streams: [{ codec_type: 'audio' }] })
 
@@ -74,7 +75,7 @@ describe('demo narration', () => {
 })
 
 it('invalidates provided narration when bytes change at the same path', async () => {
-  const root = testDir('demo-provided-cache-'), m: any = manifest('provided')
+  const root = testDir('demo-provided-cache-'), m = manifest('provided')
   m.scenes[0].cues[0].audio = 'provided.mp3'
   fs.writeFileSync(jobPath(root, 'provided.mp3'), 'first recording')
   const first = await generateSample(root, m, { inspect, measure })
@@ -93,11 +94,11 @@ import { writeJson } from '../../skill/alice-demo/demo-core.mjs'
 import { stylePresets } from '../../skill/alice-demo/demo-styles.mjs'
 it('retains original audio provenance when a new approved source has equivalent cue input', async () => {
   const root = testDir('demo-audio-provenance-')
-  const m: any = { ...manifest('provided'), version: 2, purpose: 'sample', visual: structuredClone(stylePresets[0].visual), review: { mode: 'images', sceneId: 's1', start: 0 }, render: { seed: 1, localTime: true, toolVersions: { audio: 'fixture' } }, scenes: [{ ...manifest('provided').scenes[0], dependencies: [] }] }
+  const m = { ...manifest('provided'), version: 2, purpose: 'sample', visual: structuredClone(stylePresets[0].visual), review: { mode: 'images', sceneId: 's1', start: 0 }, render: { seed: 1, localTime: true, toolVersions: { audio: 'fixture' } }, scenes: [{ ...manifest('provided').scenes[0], dependencies: [] }] }
   m.scenes[0].cues[0].audio = 'voice.mp3'
   fs.writeFileSync(jobPath(root, 'voice.mp3'), 'same approved recording')
   writeJson(root, 'source.json', m.source)
-  const options = { inspect, measure, readSource: async () => m.source, authorize: async (b: any) => ({ stage: b.stage, sourceHash: b.source.hash, inputHash: b.inputHash, reference: 'fixture consent' }) }
+  const options = { inspect, measure, readSource: async () => m.source, authorize: async (b: StageBinding) => ({ stage: b.stage, sourceHash: b.source.hash, inputHash: b.inputHash, reference: 'fixture consent' }) }
   const first = await generateSample(root, m, options)
   m.source = snapshotSource({ ...m.source, revision: 2, body: 'Approved metadata edit; no cue change' })
   writeJson(root, 'source.json', m.source)

@@ -24,7 +24,7 @@ export class CookieTransport implements Transport {
       throw new AliceClientError(0, 'NETWORK_ERROR', 'Could not reach the server')
     }
     const text = await res.text()
-    let data: unknown = null
+    let data: unknown
     try {
       data = text ? JSON.parse(text) : null
     } catch {

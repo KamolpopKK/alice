@@ -1,3 +1,4 @@
+import type * as Contract from '../../src/shared/contracts'
 import fs from 'node:fs'
 import path from 'node:path'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
@@ -91,7 +92,7 @@ describe('alice-plan skill', () => {
     expect(template).not.toMatch(/before asking for approval|เลยไหมครับ\?/)
     expect(template).toContain('## Report after creation')
     // การเริ่มทำงานยังต้องให้คนเลือกเอง
-    expect(plan).toMatch(/Writing a plan\n  or making its tasks ready never implies permission to start/)
+    expect(plan).toMatch(/Writing a plan\n {2}or making its tasks ready never implies permission to start/)
     expect(plan).toMatch(/Do not pick a mode from silence or from the plan having been written/)
   })
 
@@ -419,7 +420,7 @@ describe('documented installation in a clean environment', () => {
     // จำลองการ expand env ของ client
     const headers = { Authorization: server.headers.Authorization.replace('${ALICE_TOKEN}', agent.token) }
     const handle = await connectWithTransport(new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers } }))
-    expect((await handle.ok('whoami')).actor.displayName).toBe('Setup Agent')
+    expect((await handle.ok<{ actor: Contract.PublicActor }>('whoami')).actor.displayName).toBe('Setup Agent')
     await handle.close()
   })
 
@@ -443,7 +444,7 @@ describe('documented installation in a clean environment', () => {
         env: { PATH: process.env.PATH ?? '', ...server.env },
       }),
     )
-    expect((await handle.ok('whoami')).actor.displayName).toBe('Setup Agent')
+    expect((await handle.ok<{ actor: Contract.PublicActor }>('whoami')).actor.displayName).toBe('Setup Agent')
     await handle.close()
   })
 
@@ -465,7 +466,7 @@ describe('documented installation in a clean environment', () => {
         env: { PATH: process.env.PATH ?? '', ALICE_URL: envLine[1], ALICE_TOKEN_FILE: envLine[2] },
       }),
     )
-    expect((await handle.ok('whoami')).actor.displayName).toBe('Setup Agent')
+    expect((await handle.ok<{ actor: Contract.PublicActor }>('whoami')).actor.displayName).toBe('Setup Agent')
     await handle.close()
   })
 })

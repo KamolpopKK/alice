@@ -21,6 +21,7 @@ jobs:
       - run: npm ci
       - name: Release preflight (dry run)
         run: node scripts/release-preflight.mjs --dry-run
+      - run: npm run lint
       - run: npm run typecheck
       - name: Demo media prerequisites
         run: |

@@ -1,3 +1,4 @@
+import type { TaskResult } from '../../src/client/client'
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
@@ -36,7 +37,7 @@ describe('Local daemon supervision', () => {
     const owner = storedCapability(home, workspace.id)!
     expect(owner).toMatch(/^alice_lc_/)
 
-    const health = await call(baseUrl, '/local/health')
+    const health = await call<Record<string, unknown>>(baseUrl, '/local/health')
     expect(health.status).toBe(200)
     expect(Object.keys(health.data).sort()).toEqual(['generation', 'status', 'version', 'workspaceId'])
 
@@ -102,13 +103,13 @@ describe('Local daemon supervision', () => {
     expect((await call(second.baseUrl, '/local/v1/presence', { token: owner, body: { seconds: 4 } })).status).toBe(200)
     await new Promise((r) => setTimeout(r, 2_500))
     expect(isProcessAlive(second.locator.pid)).toBe(true)
-    const task = await call(second.baseUrl, '/client/v1/tasks', { token: owner, body: { title: 'Survives shutdown' } })
+    const task = await call<TaskResult>(second.baseUrl, '/client/v1/tasks', { token: owner, body: { title: 'Survives shutdown' } })
     expect((await call(second.baseUrl, '/local/v1/shutdown', { token: owner, body: {} })).data).toEqual({ stopping: true })
     await waitFor(() => !isProcessAlive(second.locator.pid))
     expect(fs.existsSync(paths.locator)).toBe(false)
 
     const third = await start(home, workspace)
-    expect((await call(third.baseUrl, `/client/v1/tasks/${task.data.task?.id ?? task.data.id}`, { token: owner })).status).toBe(200)
+    expect((await call(third.baseUrl, `/client/v1/tasks/${task.data.task.id}`, { token: owner })).status).toBe(200)
   })
 
   it('a crashed daemon restarts with every committed mutation and the owner keeps its capability', async () => {

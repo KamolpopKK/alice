@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { DocumentSummary, Page } from '../../shared/contracts'
 import { client } from '../api'
 import { ErrorMessage } from './ui'
 import { Button, TextField } from '../ui'

@@ -1,3 +1,4 @@
+import type * as ClientContract from '../../src/client/client'
 import AxeBuilder from '@axe-core/playwright'
 import { inviteHuman } from '../helpers/client'
 import { expect, signIn, test } from './fixtures'
@@ -129,7 +130,7 @@ test('New creates a task, project or document in two interactions from any page'
 })
 
 test('the command palette finds pages, tasks and commands by keyboard and restores focus', async ({ app, owner, page }) => {
-  await owner.post('/client/v1/tasks', { title: 'Palette findable task' })
+  await owner.post<ClientContract.TaskResult>('/client/v1/tasks', { title: 'Palette findable task' })
   await signIn(page, app)
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Search' }).focus()
   await page.keyboard.press('ControlOrMeta+k')

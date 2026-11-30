@@ -2,6 +2,8 @@
 
 คำแนะนำสำหรับ Claude Code เมื่อทำงานกับ repository นี้
 
+@AGENTS.md
+
 ## ภาพรวม
 
 **Alice** คือ taskboard แบบ self-hosted (AGPL-3.0) ที่คนและ AI agent ทำงานบนบอร์ดเดียวกัน
@@ -44,6 +46,7 @@ tests/e2e/    Playwright browser tests
 npm install
 npm run dev          # server (tsx watch) + vite dev
 npm run build        # build web + bundle server/cli/stdio ไป dist/
+npm run lint
 npm run typecheck
 npm test             # unit + system tests (vitest)
 npm run test:e2e     # Playwright (ต้อง build ก่อน)

@@ -12,16 +12,16 @@ const events = readJson(path.join(root, 'transcript.json'))
 const folder = testDir('subtitle-qa-', root)
 const results = []
 for (const mode of ['capture', 'html', 'mixed']) {
-  const output = events.findLast((e: any) => e.event === 'render-and-reproduce' && e.mode === mode)?.output
+  const output = events.findLast((e: { event: string; mode: string; output: string }) => e.event === 'render-and-reproduce' && e.mode === mode)?.output
   assert(output, `Missing ${mode} output`)
   const m = readJson(path.join(root, mode, 'manifest.json'))
-  const event = events.findLast((e: any) => e.event === 'render-and-reproduce' && e.mode === mode)
+  const event = events.findLast((e: { event: string; mode: string; output: string }) => e.event === 'render-and-reproduce' && e.mode === mode)
   const report = readJson(path.join(event.sourcePackage, 'report.json'))
   const audio = m.narration ? readJson(path.join(root, mode, 'audio.json')) : null
   for (const [sceneIndex, scene] of m.scenes.entries()) {
     const sceneStart = report.sceneMap?.scenes[sceneIndex].start ?? scene.start
     const baseline = path.join(event.sourcePackage, 'scenes', `${sceneIndex}.mp4`)
-    const cues = audio ? audio.scenes.find((s: any) => s.id === scene.id).cues : scene.cues
+    const cues = audio ? audio.scenes.find((s: { id: string; cues: Array<{ id: string; start: number; end: number }> }) => s.id === scene.id).cues : scene.cues
     for (const cue of cues) {
       const samples = []
       for (const [label, time, expected] of [

@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import AxeBuilder from '@axe-core/playwright'
 import { FakeNativeCore } from './desktop-bridge'
 import { test, expect, signIn, accountButton } from './fixtures'
@@ -5,11 +7,11 @@ import { test, expect, signIn, accountButton } from './fixtures'
 const dialog = (page: import('@playwright/test').Page) => page.getByRole('dialog', { name: 'Document preview', exact: true })
 
 test('shared preview is bounded, keyboard/touch accessible and opens the same original from all entry points @mobile', async ({ app, owner, page }, info) => {
-  const target = (await owner.post('/api/documents', { title: 'Preview target', body: 'Bounded source text. '.repeat(300) })).body.document
-  const source = (await owner.post('/api/documents', { title: 'Reference source', body: `[Original](/documents/${target.id})\n\n[Missing](/documents/doc_unavailable_preview)` })).body.document
-  const project = (await owner.post('/api/projects', { name: 'Preview project' })).body.project
-  const topic = (await owner.post(`/client/v1/projects/${project.id}/knowledge/topics`, { name: 'Preview reading', mutationId: crypto.randomUUID() })).body.topic
-  await owner.put(`/client/v1/knowledge/topics/${topic.id}/documents/${target.id}`, { expectedRevision: 1, mutationId: crypto.randomUUID() })
+  const target = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Preview target', body: 'Bounded source text. '.repeat(300) })).body.document
+  const source = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Reference source', body: `[Original](/documents/${target.id})\n\n[Missing](/documents/doc_unavailable_preview)` })).body.document
+  const project = (await owner.post<ClientContract.ProjectResult>('/api/projects', { name: 'Preview project' })).body.project
+  const topic = (await owner.post<Contract.KnowledgeTopicResult>(`/client/v1/projects/${project.id}/knowledge/topics`, { name: 'Preview reading', mutationId: crypto.randomUUID() })).body.topic
+  await owner.put<Contract.KnowledgeTopicResult>(`/client/v1/knowledge/topics/${topic.id}/documents/${target.id}`, { expectedRevision: 1, mutationId: crypto.randomUUID() })
   await signIn(page, app)
   await page.goto(`${app.url}/documents/${source.id}`)
   const trigger = page.getByRole('button', { name: 'Preview Original', exact: true })
@@ -58,8 +60,8 @@ test('shared preview is bounded, keyboard/touch accessible and opens the same or
 })
 
 test('refresh/error/archive states suppress cached content and display the actual review revision @mobile', async ({ app, owner, page }) => {
-  const target = (await owner.post('/api/documents', { title: 'Changing preview', body: 'Old preview body.' })).body.document
-  const source = (await owner.post('/api/documents', { title: 'Changing source', body: `[Changing target](/documents/${target.id})` })).body.document
+  const target = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Changing preview', body: 'Old preview body.' })).body.document
+  const source = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Changing source', body: `[Changing target](/documents/${target.id})` })).body.document
   let hold = false
   let fail = false
   const waiting: (() => void)[] = []
@@ -75,7 +77,7 @@ test('refresh/error/archive states suppress cached content and display the actua
   await trigger.click()
   await expect(preview.getByLabel('Document content preview')).toHaveText('Old preview body.')
   hold = true
-  await owner.patch(`/api/documents/${target.id}`, { body: 'New preview body.' })
+  await owner.patch<ClientContract.DocumentResult>(`/api/documents/${target.id}`, { body: 'New preview body.' })
   await expect.poll(() => waiting.length).toBeGreaterThan(0)
   await expect(preview).toContainText('Loading current document preview')
   await expect(preview.getByLabel('Document content preview')).toHaveCount(0)
@@ -83,11 +85,11 @@ test('refresh/error/archive states suppress cached content and display the actua
   waiting.splice(0).forEach((resolve) => resolve())
   await expect(preview.getByLabel('Document content preview')).toHaveText('New preview body.')
   await expect(preview).toContainText('Revision 2')
-  await owner.post(`/api/documents/${target.id}/review`, { expectedRevision: 2 })
+  await owner.post<ClientContract.DocumentResult>(`/api/documents/${target.id}/review`, { expectedRevision: 2 })
   await expect(preview).toContainText('Reviewed revision: 2')
   await expect(preview).not.toContainText('This document is unreviewed.')
   fail = true
-  await owner.patch(`/api/documents/${target.id}`, { body: 'Latest preview body.' })
+  await owner.patch<ClientContract.DocumentResult>(`/api/documents/${target.id}`, { body: 'Latest preview body.' })
   await expect(preview).toContainText('Preview could not be loaded')
   await expect(preview.getByLabel('Document content preview')).toHaveCount(0)
   fail = false
@@ -95,11 +97,11 @@ test('refresh/error/archive states suppress cached content and display the actua
   await expect(preview.getByLabel('Document content preview')).toHaveText('Latest preview body.')
   await expect(preview).toContainText('Revision 3')
   await expect(preview).toContainText('This document is unreviewed.')
-  await owner.post(`/api/documents/${target.id}/archive`)
+  await owner.post<ClientContract.DocumentResult>(`/api/documents/${target.id}/archive`)
   await expect(preview).toContainText('Document archived')
   await expect(preview.getByLabel('Document content preview')).toHaveCount(0)
   await page.keyboard.press('Escape')
-  await owner.post(`/api/documents/${target.id}/restore`)
+  await owner.post<ClientContract.DocumentResult>(`/api/documents/${target.id}/restore`)
   hold = true
   await trigger.click()
   await expect.poll(() => waiting.length).toBeGreaterThan(0)
@@ -110,8 +112,8 @@ test('refresh/error/archive states suppress cached content and display the actua
 })
 
 test('preview content stays plain text and unsupported servers keep ordinary links', async ({ app, owner, page }) => {
-  const target = (await owner.post('/api/documents', { title: 'Plain preview', body: '![remote](https://example.com/preview-image)\n<script>window.previewExecuted = true</script>' })).body.document
-  const source = (await owner.post('/api/documents', { title: 'Plain source', body: `[Plain target](/documents/${target.id})` })).body.document
+  const target = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Plain preview', body: '![remote](https://example.com/preview-image)\n<script>window.previewExecuted = true</script>' })).body.document
+  const source = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Plain source', body: `[Plain target](/documents/${target.id})` })).body.document
   const external: string[] = []
   page.on('request', (r) => { if (r.url().startsWith('https://example.com/')) external.push(r.url()) })
   await signIn(page, app)
@@ -132,15 +134,15 @@ test('preview content stays plain text and unsupported servers keep ordinary lin
 
 test('Desktop preview uses the active profile and opens internally with focus/Escape support', async ({ app, owner, page }) => {
   const native = await FakeNativeCore.attach(page)
-  const target = (await owner.post('/api/documents', { title: 'Native preview target', body: 'Native bounded source.' })).body.document
-  const source = (await owner.post('/api/documents', { title: 'Native preview source', body: `[Native target](/documents/${target.id})` })).body.document
+  const target = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Native preview target', body: 'Native bounded source.' })).body.document
+  const source = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Native preview source', body: `[Native target](/documents/${target.id})` })).body.document
   await page.goto(app.url)
   await page.getByLabel('Profile name').fill('work')
   await page.getByLabel('Server URL').fill(app.url)
   await page.getByRole('button', { name: 'Add server' }).click()
   await page.getByRole('button', { name: 'Sign in with browser' }).click()
   await expect(page.getByLabel('Sign-in code')).toBeVisible()
-  await owner.post('/client/v1/device/approve', { userCode: native.pendingUserCode })
+  await owner.post<{ session: Contract.ClientSessionInfo }>('/client/v1/device/approve', { userCode: native.pendingUserCode })
   await expect(accountButton(page)).toBeVisible()
   await page.goto(`${app.url}/documents/${source.id}`)
   const trigger = page.getByRole('button', { name: 'Preview Native target', exact: true })
@@ -173,9 +175,9 @@ function expandedBody() {
 }
 
 test('Expand to read loads the full current document only on request, in place, and closes one layer at a time @mobile', async ({ app, owner, page }, info) => {
-  const target = (await owner.post('/api/documents', { title: 'Expanded target', body: expandedBody() })).body.document
-  const source = (await owner.post('/api/documents', { title: 'Expand source', body: `See [the late section](/documents/${target.id}#late-section).` })).body.document
-  const before = (await owner.get(`/api/documents/${target.id}`)).body.document
+  const target = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Expanded target', body: expandedBody() })).body.document
+  const source = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Expand source', body: `See [the late section](/documents/${target.id}#late-section).` })).body.document
+  const before = (await owner.get<{ document: Contract.DocumentDetail }>(`/api/documents/${target.id}`)).body.document
   const content: string[] = []
   const writes: string[] = []
   page.on('request', (r) => {
@@ -242,18 +244,18 @@ test('Expand to read loads the full current document only on request, in place, 
   await expect(trigger).toBeFocused()
   expect(page.url()).toBe(pageUrl)
   expect(writes).toEqual([])
-  const after = (await owner.get(`/api/documents/${target.id}`)).body.document
-  for (const key of ['body', 'revision', 'status', 'reviewedRevision', 'relations', 'updatedAt'] as const) expect(after[key]).toEqual(before[key])
+  const after = (await owner.get<{ document: Contract.DocumentDetail }>(`/api/documents/${target.id}`)).body.document
+  for (const key of ['body', 'revision', 'status', 'reviewedRevision', 'relations', 'updatedAt'] as const) expect(Reflect.get(after, key)).toEqual(Reflect.get(before, key))
 })
 
 test('every preview entry point offers Expand to read, and links inside leave through the router', async ({ app, owner, page }) => {
-  const other = (await owner.post('/api/documents', { title: 'Further reading', body: 'Further body.' })).body.document
-  const target = (await owner.post('/api/documents', { title: 'Shared target', body: `Shared body with [further reading](/documents/${other.id}).` })).body.document
-  await owner.post('/api/documents', { title: 'Backlink source', body: `[Shared target](/documents/${target.id})` })
-  const project = (await owner.post('/api/projects', { name: 'Expand project' })).body.project
+  const other = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Further reading', body: 'Further body.' })).body.document
+  const target = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Shared target', body: `Shared body with [further reading](/documents/${other.id}).` })).body.document
+  await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Backlink source', body: `[Shared target](/documents/${target.id})` })
+  const project = (await owner.post<ClientContract.ProjectResult>('/api/projects', { name: 'Expand project' })).body.project
   await owner.post(`/api/documents/${target.id}/link`, { projectId: project.id })
-  const topic = (await owner.post(`/client/v1/projects/${project.id}/knowledge/topics`, { name: 'Expand reading', mutationId: crypto.randomUUID() })).body.topic
-  await owner.put(`/client/v1/knowledge/topics/${topic.id}/documents/${target.id}`, { expectedRevision: 1, mutationId: crypto.randomUUID() })
+  const topic = (await owner.post<Contract.KnowledgeTopicResult>(`/client/v1/projects/${project.id}/knowledge/topics`, { name: 'Expand reading', mutationId: crypto.randomUUID() })).body.topic
+  await owner.put<Contract.KnowledgeTopicResult>(`/client/v1/knowledge/topics/${topic.id}/documents/${target.id}`, { expectedRevision: 1, mutationId: crypto.randomUUID() })
   await signIn(page, app)
   const preview = dialog(page)
   const reader = page.getByRole('dialog', { name: 'Shared target', exact: true })
@@ -280,15 +282,15 @@ test('every preview entry point offers Expand to read, and links inside leave th
 })
 
 test('expanded reading never shows a stale, mixed or archived body and discards late results @mobile', async ({ app, owner, page }) => {
-  const target = (await owner.post('/api/documents', { title: 'Lifecycle target', body: 'First full body.' })).body.document
-  const source = (await owner.post('/api/documents', { title: 'Lifecycle source', body: `[Lifecycle target](/documents/${target.id})\n\n[Missing](/documents/doc_missing_expand)` })).body.document
+  const target = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Lifecycle target', body: 'First full body.' })).body.document
+  const source = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Lifecycle source', body: `[Lifecycle target](/documents/${target.id})\n\n[Missing](/documents/doc_missing_expand)` })).body.document
   let mode: 'pass' | 'fail' | 'hold' | 'edit' | 'archive' = 'pass'
   const waiting: (() => void)[] = []
   await page.route(`**/documents/${target.id}/content?**`, async (route) => {
     if (mode === 'fail') return route.fulfill({ status: 503, json: { error: { code: 'INTERNAL_ERROR', message: 'Content fixture unavailable' } } })
     if (mode === 'hold') await new Promise<void>((resolve) => waiting.push(resolve))
-    if (mode === 'edit') { mode = 'pass'; await owner.patch(`/api/documents/${target.id}`, { body: 'Edited between reads.' }) }
-    if (mode === 'archive') { mode = 'pass'; await owner.post(`/api/documents/${target.id}/archive`) }
+    if (mode === 'edit') { mode = 'pass'; await owner.patch<ClientContract.DocumentResult>(`/api/documents/${target.id}`, { body: 'Edited between reads.' }) }
+    if (mode === 'archive') { mode = 'pass'; await owner.post<ClientContract.DocumentResult>(`/api/documents/${target.id}/archive`) }
     await route.continue()
   })
   await signIn(page, app)
@@ -315,7 +317,7 @@ test('expanded reading never shows a stale, mixed or archived body and discards 
 
   // invalidation ระหว่างเปิด: ซ่อนผลเก่าระหว่างตรวจใหม่
   mode = 'hold'
-  await owner.patch(`/api/documents/${target.id}`, { body: 'Third full body.' })
+  await owner.patch<ClientContract.DocumentResult>(`/api/documents/${target.id}`, { body: 'Third full body.' })
   await expect.poll(() => waiting.length).toBeGreaterThan(0)
   await expect(reader).toContainText('Loading the full current document')
   await expect(body).toHaveCount(0)
@@ -326,7 +328,7 @@ test('expanded reading never shows a stale, mixed or archived body and discards 
 
   // error แล้ว retry
   mode = 'fail'
-  await owner.patch(`/api/documents/${target.id}`, { body: 'Fourth full body.' })
+  await owner.patch<ClientContract.DocumentResult>(`/api/documents/${target.id}`, { body: 'Fourth full body.' })
   await expect(reader).toContainText('The full document could not be loaded')
   await expect(body).toHaveCount(0)
   mode = 'pass'
@@ -341,7 +343,7 @@ test('expanded reading never shows a stale, mixed or archived body and discards 
   await expect.poll(() => waiting.length).toBeGreaterThan(0)
   await page.keyboard.press('Escape')
   await expect(reader).toHaveCount(0)
-  await owner.patch(`/api/documents/${target.id}`, { body: 'Fifth full body.' })
+  await owner.patch<ClientContract.DocumentResult>(`/api/documents/${target.id}`, { body: 'Fifth full body.' })
   mode = 'pass'
   waiting.splice(0).forEach((resolve) => resolve())
   await page.waitForTimeout(200)
@@ -362,8 +364,8 @@ test('expanded reading never shows a stale, mixed or archived body and discards 
 })
 
 test('expanded reading renders through the safe Markdown renderer', async ({ app, owner, page }) => {
-  const target = (await owner.post('/api/documents', { title: 'Hostile expanded', body: '![remote](https://example.com/expanded-image)\n\n<script>window.expandedExecuted = true</script>\n\n[js](javascript:alert(1))\n\nSafe text.' })).body.document
-  const source = (await owner.post('/api/documents', { title: 'Hostile source', body: `[Hostile target](/documents/${target.id})` })).body.document
+  const target = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Hostile expanded', body: '![remote](https://example.com/expanded-image)\n\n<script>window.expandedExecuted = true</script>\n\n[js](javascript:alert(1))\n\nSafe text.' })).body.document
+  const source = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Hostile source', body: `[Hostile target](/documents/${target.id})` })).body.document
   await signIn(page, app)
   await page.goto(`${app.url}/documents/${source.id}`)
   await page.getByRole('button', { name: 'Preview Hostile target', exact: true }).click()

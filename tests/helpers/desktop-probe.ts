@@ -1,3 +1,5 @@
+import type { ClientEvent, ClientEventReset } from '../../src/shared/contracts'
+import type { AuthEvent, NativeError } from '../../src/web/desktop/native'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -18,15 +20,23 @@ export function buildProbe(): void {
   if (res.status !== 0) throw new Error('could not build the desktop probe')
 }
 
-export interface ProbeEvent {
-  event: string
-  payload: any
-}
+type StreamPayload = { profile: string } & (
+  | { type: 'ready'; data: { position: number } }
+  | { type: 'invalidate'; data: ClientEvent }
+  | { type: 'reset'; data: ClientEventReset }
+  | { type: 'unauthorized' | 'disconnected'; data: unknown }
+)
+export type ProbeEvent =
+  | { event: 'alice://events'; payload: StreamPayload }
+  | { event: 'alice://auth'; payload: AuthEvent }
+  | { event: 'alice://profile'; payload: { active: string | null } }
+type ProbeReply = { reply: number } & ({ ok: true; value: unknown } | { ok: false; error: NativeError })
+type ProbeMessage = ProbeEvent | ProbeReply | { ready: boolean }
 
 /** Drives the real Alice Desktop Rust core through JSON lines (src-tauri/examples/desktop_probe.rs). */
 export class DesktopProbe {
   readonly events: ProbeEvent[] = []
-  private replies = new Map<number, (v: any) => void>()
+  private replies = new Map<number, (v: ProbeReply) => void>()
   private nextId = 1
   private waiters: Array<{ pred: (e: ProbeEvent) => boolean; resolve: (e: ProbeEvent) => void }> = []
   readonly stdout: string[] = []
@@ -40,11 +50,16 @@ export class DesktopProbe {
         const line = buffer.slice(0, idx)
         buffer = buffer.slice(idx + 1)
         this.stdout.push(line)
-        const msg = JSON.parse(line)
+        const msg = JSON.parse(line) as ProbeMessage
         if ('reply' in msg) this.replies.get(msg.reply)?.(msg)
         else if ('event' in msg) {
           this.events.push(msg)
-          for (const w of [...this.waiters]) if (w.pred(msg)) (this.waiters.splice(this.waiters.indexOf(w), 1), w.resolve(msg))
+          for (const w of [...this.waiters]) {
+            if (w.pred(msg)) {
+              this.waiters.splice(this.waiters.indexOf(w), 1)
+              w.resolve(msg)
+            }
+          }
         }
       }
     })
@@ -58,17 +73,17 @@ export class DesktopProbe {
     return probe
   }
 
-  async send(cmd: Record<string, unknown>): Promise<any> {
+  async send<T = unknown>(cmd: Record<string, unknown>): Promise<T> {
     const id = this.nextId++
-    const reply = new Promise<any>((resolve) => this.replies.set(id, resolve))
+    const reply = new Promise<ProbeReply>((resolve) => this.replies.set(id, resolve))
     this.child.stdin!.write(JSON.stringify({ ...cmd, id }) + '\n')
     const res = await reply
     if (!res.ok) throw Object.assign(new Error(`${cmd.cmd} failed: ${res.error.code} ${res.error.message}`), res.error)
-    return res.value
+    return res.value as T
   }
 
-  async request(method: string, p: string, body?: unknown) {
-    return this.send({ cmd: 'request', method, path: p, body: body ?? null })
+  async request<T = unknown>(method: string, p: string, body?: unknown) {
+    return this.send<{ status: number; data: T }>({ cmd: 'request', method, path: p, body: body ?? null })
   }
 
   waitFor(pred: (e: ProbeEvent) => boolean, timeoutMs = 15_000): Promise<ProbeEvent> {
@@ -81,7 +96,7 @@ export class DesktopProbe {
   }
 
   invalidations(): Array<{ position: number; kind: string; id: string; mutation: string }> {
-    return this.events.filter((e) => e.event === 'alice://events' && e.payload.type === 'invalidate').map((e) => e.payload.data)
+    return this.events.flatMap((e) => e.event === 'alice://events' && e.payload.type === 'invalidate' ? [e.payload.data] : [])
   }
 
   stop() {

@@ -128,7 +128,7 @@ describe('Local backups and recovery', () => {
     const listed = json((await alice(h, ['workspace', 'backups', '--json'])).stdout)
     expect(listed.data.length).toBe(left.length)
     const { baseUrl, token } = await daemon(h, ws.id)
-    const status = await call(baseUrl, '/local/v1/backups', { token })
+    const status = await call<{ lastSuccess: string | null; diskUse: number }>(baseUrl, '/local/v1/backups', { token })
     expect(status.data.lastSuccess).toBeTruthy()
     expect(status.data.diskUse).toBeGreaterThan(0)
   })

@@ -41,6 +41,8 @@ async function readExpanded(documentId: string): Promise<ExpandedRead> {
     if (document.bodyWindow.nextOffset === null) {
       if (body.length !== document.bodyWindow.totalChars) throw changedWhileLoading()
       const { body: _body, bodyWindow: _window, ...summary } = document
+      void _body
+      void _window
       return { state: 'available', document: summary, body }
     }
     offset = document.bodyWindow.nextOffset

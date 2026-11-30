@@ -1,7 +1,8 @@
+import type * as ClientContract from '../../src/client/client'
 import { expect, signIn, test } from './fixtures'
 
 test('member creates a task, edits fields and sees attributed activity @mobile', async ({ app, owner, page }) => {
-  await owner.post('/api/projects', { name: 'Mobile app' })
+  await owner.post<ClientContract.ProjectResult>('/api/projects', { name: 'Mobile app' })
   await signIn(page, app)
   await page.goto(`${app.url}/tasks/new`)
   await page.getByLabel('Title').fill('Design onboarding')
@@ -35,7 +36,7 @@ test('humans comment, see agent completion summaries live, and complete without 
   const { createAgent } = await import('../helpers/client')
   const { connectMcp } = await import('../helpers/mcp')
   const agent = await createAgent(owner, 'Summary Bot')
-  const task = (await owner.post('/api/tasks', { title: 'Translate FAQ', status: 'ready' })).body.task
+  const task = (await owner.post<ClientContract.TaskResult>('/api/tasks', { title: 'Translate FAQ', status: 'ready' })).body.task
   await signIn(page, app)
   await page.goto(`${app.url}/tasks/${task.id}`)
   await page.getByLabel('Add a comment').fill('Please keep it under **200 words**.')
@@ -43,14 +44,14 @@ test('humans comment, see agent completion summaries live, and complete without 
   await expect(page.locator('.comment strong', { hasText: '200 words' })).toBeVisible()
 
   const mcp = await connectMcp(app.url, agent.token)
-  await mcp.ok('claim_task', { id: task.id })
-  await mcp.ok('complete_task', { id: task.id, summary: 'Translated to Thai and English.' })
+  await mcp.ok<ClientContract.TaskResult>('claim_task', { id: task.id })
+  await mcp.ok<ClientContract.CompletionResult>('complete_task', { id: task.id, summary: 'Translated to Thai and English.' })
   await mcp.close()
   await expect(page.getByText('completion summary')).toBeVisible()
   await expect(page.getByText('Translated to Thai and English.')).toBeVisible()
   await expect(page.getByLabel('Status')).toHaveValue('done')
 
-  const other = (await owner.post('/api/tasks', { title: 'Quick manual fix' })).body.task
+  const other = (await owner.post<ClientContract.TaskResult>('/api/tasks', { title: 'Quick manual fix' })).body.task
   await page.goto(`${app.url}/tasks/${other.id}`)
   await page.getByRole('button', { name: 'Complete task…' }).click()
   await page.getByRole('button', { name: 'Mark done' }).click()
@@ -59,8 +60,8 @@ test('humans comment, see agent completion summaries live, and complete without 
 })
 
 test('decompose work and add blockers from task detail', async ({ app, owner, page }) => {
-  const epic = (await owner.post('/api/tasks', { title: 'Payments epic' })).body.task
-  await owner.post('/api/tasks', { title: 'Choose payment provider' })
+  const epic = (await owner.post<ClientContract.TaskResult>('/api/tasks', { title: 'Payments epic' })).body.task
+  await owner.post<ClientContract.TaskResult>('/api/tasks', { title: 'Choose payment provider' })
   await signIn(page, app)
   await page.goto(`${app.url}/tasks/${epic.id}`)
   await page.getByRole('link', { name: 'Add subtask' }).click()
@@ -87,7 +88,7 @@ test('decompose work and add blockers from task detail', async ({ app, owner, pa
 })
 
 test('task detail fields share one control size, Alice icons and a muted empty due date', async ({ app, owner, page }) => {
-  const task = (await owner.post('/api/tasks', { title: 'Align form controls' })).body.task as { id: string }
+  const task = (await owner.post<ClientContract.TaskResult>('/api/tasks', { title: 'Align form controls' })).body.task as { id: string }
   await signIn(page, app)
   await page.goto(`${app.url}/tasks/${task.id}`)
   const fields = ['Status', 'Assignee', 'Priority', 'Project', 'Due date'].map((name) => page.getByLabel(name, { exact: true }))

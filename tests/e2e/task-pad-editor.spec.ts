@@ -1,3 +1,6 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as PadContract from '../../src/shared/pads'
+import type * as ClientContract from '../../src/client/client'
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import type { HttpClient } from '../helpers/client'
@@ -11,15 +14,35 @@ async function audit(page: Page, label: string) {
 }
 
 async function openNewPad(page: Page, app: { url: string }, name: string, owner: HttpClient) {
-  const pad = (await owner.post(`${V1}/pads`, { name })).body.pad
+  const pad = (await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name })).body.pad
   await page.goto(`${app.url}/pads/${pad.id}`)
   await expect(page.getByLabel('Pad name')).toHaveValue(name)
   return pad as { id: string }
 }
 
-const blocksOf = async (owner: HttpClient, padId: string) => (await owner.get(`${V1}/pads/${padId}/blocks?limit=200`)).body.items as any[]
-const summary = (items: any[]) => items.map((b) => `${b.depth}:${b.type}:${b.type === 'task' ? b.task.title : b.content.map((s: any) => (s.type === 'text' ? s.text : `@${s.taskId}`)).join('')}`)
+const blocksOf = async (owner: HttpClient, padId: string) => (await owner.get<PadContract.PadBlockPage>(`${V1}/pads/${padId}/blocks?limit=200`)).body.items
+const summary = (items: PadContract.PadBlock[]) => items.map((b) => `${b.depth}:${b.type}:${b.type === 'task' ? b.task!.title : b.content.map((s) => (s.type === 'text' ? s.text : `@${s.taskId}`)).join('')}`)
 const capture = (page: Page) => page.getByRole('textbox', { name: 'New task' }).last()
+
+test('block actions close outside and restore keyboard focus', async ({ app, owner, page }) => {
+  await signIn(page, app)
+  const pad = await openNewPad(page, app, 'Menu lifecycle', owner)
+  await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'task', title: 'Menu task' })
+  await page.reload()
+  const title = page.locator('input[value="Menu task"]')
+  const menu = page.getByRole('menu', { name: 'Task actions: Menu task' })
+  await title.focus()
+  await page.keyboard.press('ControlOrMeta+/')
+  await expect(menu).toBeVisible()
+  await page.getByLabel('Pad name').click()
+  await expect(menu).toHaveCount(0)
+  await title.focus()
+  await page.keyboard.press('ControlOrMeta+/')
+  await expect(menu.getByRole('menuitem').first()).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(menu).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Task actions: Menu task', exact: true })).toBeFocused()
+})
 
 test('keyboard-first capture: Enter rules, headings, text, hierarchy and descriptions', async ({ app, owner, page }) => {
   await signIn(page, app)
@@ -80,10 +103,10 @@ test('keyboard-first capture: Enter rules, headings, text, hierarchy and descrip
     '2:task:Wrap up',
   ])
   const items = await blocksOf(owner, padId)
-  expect(items.find((b) => b.task?.title === 'Ask finance for numbers').task.description).toBe('Need:\n- Q3 actuals')
-  expect(items.find((b) => b.task?.title === 'Book the room').task.description).toBe('Big one')
+  expect(items.find((b) => b.task?.title === 'Ask finance for numbers')!.task!.description).toBe('Need:\n- Q3 actuals')
+  expect(items.find((b) => b.task?.title === 'Book the room')!.task!.description).toBe('Big one')
   // Task ทั้งหมดอยู่บน Board จริง
-  const board = (await owner.get(`${V1}/board`)).body.columns.backlog.items.map((t: any) => t.title)
+  const board = (await owner.get<ClientContract.Board>(`${V1}/board`)).body.columns.backlog.items.map((t) => t.title)
   expect(board).toEqual(expect.arrayContaining(['Follow up on invoices', 'Ask finance for numbers', 'Book the room', 'Send notes', 'Wrap up']))
 
   // Shift+Tab ออกจากระดับ: Task กลับมาอยู่ระดับบน
@@ -95,13 +118,13 @@ test('keyboard-first capture: Enter rules, headings, text, hierarchy and descrip
 })
 
 test('Task-under-Task is refused; sections collapse and move with their subtree by keyboard and drag', async ({ app, owner, page }) => {
-  const pad = (await owner.post(`${V1}/pads`, { name: 'Sections' })).body.pad
-  const s1 = (await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'heading', content: [{ type: 'text', text: 'First' }] })).body.block
-  await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'task', title: 'Inside first', parentId: s1.id })
-  const s2 = (await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'heading', content: [{ type: 'text', text: 'Second' }], afterId: s1.id })).body.block
-  await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'task', title: 'Inside second', parentId: s2.id })
-  const t = (await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'task', title: 'Top task', afterId: s2.id })).body.block
-  await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'task', title: 'Sibling task', afterId: t.id })
+  const pad = (await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name: 'Sections' })).body.pad
+  const s1 = (await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'heading', content: [{ type: 'text', text: 'First' }] })).body.block
+  await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'task', title: 'Inside first', parentId: s1.id })
+  const s2 = (await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'heading', content: [{ type: 'text', text: 'Second' }], afterId: s1.id })).body.block
+  await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'task', title: 'Inside second', parentId: s2.id })
+  const t = (await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'task', title: 'Top task', afterId: s2.id })).body.block
+  await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'task', title: 'Sibling task', afterId: t.id })
   await signIn(page, app)
   await page.goto(`${app.url}/pads/${pad.id}`)
 
@@ -139,9 +162,9 @@ test('Task-under-Task is refused; sections collapse and move with their subtree 
 })
 
 test('@ places unplaced tasks, mentions placed ones, and inserts mentions in text and descriptions', async ({ app, owner, page }) => {
-  const free = (await owner.post(`${V1}/tasks`, { title: 'Unplaced zebra work' })).body.task
-  const elsewhere = (await owner.post(`${V1}/pads`, { name: 'Other pad' })).body.pad
-  const placed = (await owner.post(`${V1}/pads/${elsewhere.id}/blocks`, { type: 'task', title: 'Placed yak work' })).body.block.task
+  const free = (await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: 'Unplaced zebra work' })).body.task
+  const elsewhere = (await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name: 'Other pad' })).body.pad
+  const placed = (await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${elsewhere.id}/blocks`, { type: 'task', title: 'Placed yak work' })).body.block.task
   await signIn(page, app)
   const pad = await openNewPad(page, app, 'Mentions pad', owner)
   await capture(page).click()
@@ -154,10 +177,10 @@ test('@ places unplaced tasks, mentions placed ones, and inserts mentions in tex
   await page.keyboard.type('@yak')
   await expect(page.getByRole('option', { name: /Placed yak work/ })).toContainText('already in a pad')
   await page.keyboard.press('Enter')
-  await expect.poll(async () => summary(await blocksOf(owner, pad.id))).toEqual(['1:task:Unplaced zebra work', `1:text:@${placed.id}`])
+  await expect.poll(async () => summary(await blocksOf(owner, pad.id))).toEqual(['1:task:Unplaced zebra work', `1:text:@${placed!.id}`])
 
   // @ ใน Text แทรก mention
-  const textLine = (await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'text', content: [{ type: 'text', text: 'Depends on ' }] })).body.block
+  const textLine = (await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'text', content: [{ type: 'text', text: 'Depends on ' }] })).body.block
   await page.reload()
   const editable = page.locator(`[data-block-id="${textLine.id}"] [role="textbox"]`)
   await editable.click()
@@ -166,7 +189,7 @@ test('@ places unplaced tasks, mentions placed ones, and inserts mentions in tex
   await expect(page.getByRole('listbox', { name: 'Mention a task' })).toBeVisible()
   await page.keyboard.press('Enter')
   await expect(editable.locator('[data-mention]')).toHaveText('@Unplaced zebra work')
-  await expect.poll(async () => (await blocksOf(owner, pad.id)).find((b) => b.id === textLine.id).content).toEqual([
+  await expect.poll(async () => (await blocksOf(owner, pad.id)).find((b) => b.id === textLine.id)!.content).toEqual([
     { type: 'text', text: 'Depends on ' },
     { type: 'mention', taskId: free.id },
     { type: 'text', text: ' ' },
@@ -184,7 +207,7 @@ test('@ places unplaced tasks, mentions placed ones, and inserts mentions in tex
   await expect(page.getByRole('listbox', { name: 'Mention a task' }).getByRole('option', { name: /Placed yak work/ })).toBeVisible()
   await page.keyboard.press('Enter')
   await page.keyboard.press('ControlOrMeta+Enter')
-  await expect.poll(async () => (await owner.get(`${V1}/tasks/${free.id}`)).body.task.description).toBe(`See [@Placed yak work](/tasks/${placed.id}) `)
+  await expect.poll(async () => (await owner.get<{ task: Contract.Task }>(`${V1}/tasks/${free.id}`)).body.task.description).toBe(`See [@Placed yak work](/tasks/${placed!.id}) `)
 })
 
 test('multiline paste always asks; tasks are created atomically and Undo removes the batch', async ({ app, owner, page }) => {
@@ -207,17 +230,17 @@ test('multiline paste always asks; tasks are created atomically and Undo removes
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   expect(await blocksOf(owner, pad.id)).toEqual([])
 
-  const before = (await owner.get(`${V1}/tasks?limit=200`)).body.items.length
+  const before = (await owner.get<Contract.Page<Contract.Task>>(`${V1}/tasks?limit=200`)).body.items.length
   await capture(page).focus()
   await paste('Alpha\n\n  Beta  \nGamma\n')
   await page.getByRole('dialog', { name: 'Paste multiple lines' }).getByRole('button', { name: 'Create 3 tasks' }).click()
   await expect.poll(async () => summary(await blocksOf(owner, pad.id))).toEqual(['1:task:Alpha', '1:task:Beta', '1:task:Gamma'])
-  expect((await owner.get(`${V1}/tasks?limit=200`)).body.items.length).toBe(before + 3)
+  expect((await owner.get<Contract.Page<Contract.Task>>(`${V1}/tasks?limit=200`)).body.items.length).toBe(before + 3)
 
   // Undo ทั้ง batch ครั้งเดียว: block หาย task ถูก archive (ไม่ถูกลบ)
   await page.keyboard.press('ControlOrMeta+z')
   await expect.poll(async () => (await blocksOf(owner, pad.id)).length).toBe(0)
-  const archived = (await owner.get(`${V1}/tasks?archived=archived&limit=200`)).body.items.map((t: any) => t.title)
+  const archived = (await owner.get<Contract.Page<Contract.Task>>(`${V1}/tasks?archived=archived&limit=200`)).body.items.map((t) => t.title)
   expect(archived).toEqual(expect.arrayContaining(['Alpha', 'Beta', 'Gamma']))
 
   // Paste as text
@@ -248,13 +271,13 @@ test('Undo covers typing, creation, conversion, nesting and removal without dele
   await page.keyboard.type('Oops task')
   await page.keyboard.press('Enter')
   await expect.poll(async () => summary(await blocksOf(owner, pad.id))).toEqual(['1:task:Oops task'])
-  const taskId = (await blocksOf(owner, pad.id))[0].task.id
+  const taskId = (await blocksOf(owner, pad.id))[0].task!.id
   // undo การสร้าง task: block หาย task ถูก archive
   await page.keyboard.press('ControlOrMeta+z')
   await expect.poll(async () => (await blocksOf(owner, pad.id)).length).toBe(0)
-  expect((await owner.get(`${V1}/tasks/${taskId}`)).body.task.archivedAt).not.toBeNull()
+  expect((await owner.get<{ task: Contract.Task }>(`${V1}/tasks/${taskId}`)).body.task.archivedAt).not.toBeNull()
 
-  const text = (await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'text', content: [{ type: 'text', text: 'Keep this' }] })).body.block
+  const text = (await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'text', content: [{ type: 'text', text: 'Keep this' }] })).body.block
   await page.reload()
   const editable = page.locator(`[data-block-id="${text.id}"] [role="textbox"]`)
   await editable.click()
@@ -273,40 +296,40 @@ test('Undo covers typing, creation, conversion, nesting and removal without dele
   await expect.poll(async () => summary(await blocksOf(owner, pad.id))).toEqual(['1:text:Keep this'])
 
   // Remove from pad แล้ว Undo: task เดิมกลับมาอยู่ที่เดิม
-  const kept = (await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'task', title: 'Stays alive' })).body.block
+  const kept = (await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'task', title: 'Stays alive' })).body.block
   await page.reload()
   await page.locator('input[value="Stays alive"]').focus()
   await page.keyboard.press('ControlOrMeta+/')
   await page.getByRole('menuitem', { name: 'Remove from pad' }).click()
-  await expect.poll(async () => (await blocksOf(owner, pad.id)).some((b) => b.task?.id === kept.task.id)).toBe(false)
-  expect((await owner.get(`${V1}/tasks/${kept.task.id}`)).body.task.archivedAt).toBeNull()
+  await expect.poll(async () => (await blocksOf(owner, pad.id)).some((b) => b.task?.id === kept.task!.id)).toBe(false)
+  expect((await owner.get<{ task: Contract.Task }>(`${V1}/tasks/${kept.task!.id}`)).body.task.archivedAt).toBeNull()
   await page.keyboard.press('ControlOrMeta+z')
-  await expect.poll(async () => (await blocksOf(owner, pad.id)).some((b) => b.task?.id === kept.task.id)).toBe(true)
+  await expect.poll(async () => (await blocksOf(owner, pad.id)).some((b) => b.task?.id === kept.task!.id)).toBe(true)
 })
 
 test('completion, archive and restore from the Pad keep tasks authoritative', async ({ app, owner, page }) => {
-  const pad = (await owner.post(`${V1}/pads`, { name: 'Lifecycle', defaultStatus: 'in_progress' })).body.pad
-  const block = (await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'task', title: 'Finish slides' })).body.block
+  const pad = (await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name: 'Lifecycle', defaultStatus: 'in_progress' })).body.pad
+  const block = (await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'task', title: 'Finish slides' })).body.block
   await signIn(page, app)
   await page.goto(`${app.url}/pads/${pad.id}`)
   await page.getByRole('checkbox', { name: 'Complete: Finish slides' }).click()
-  await expect.poll(async () => (await owner.get(`${V1}/tasks/${block.task.id}`)).body.task.status).toBe('done')
+  await expect.poll(async () => (await owner.get<{ task: Contract.Task }>(`${V1}/tasks/${block.task!.id}`)).body.task.status).toBe('done')
   await page.getByRole('checkbox', { name: 'Reopen: Finish slides' }).click()
-  await expect.poll(async () => (await owner.get(`${V1}/tasks/${block.task.id}`)).body.task.status).toBe('in_progress')
-  await owner.post(`${V1}/tasks/${block.task.id}/archive`)
+  await expect.poll(async () => (await owner.get<{ task: Contract.Task }>(`${V1}/tasks/${block.task!.id}`)).body.task.status).toBe('in_progress')
+  await owner.post<ClientContract.TaskResult>(`${V1}/tasks/${block.task!.id}/archive`)
   await page.reload()
   await expect(page.locator('[data-type="task"]').filter({ hasText: 'Archived' })).toHaveCount(1)
   await page.locator('input[value="Finish slides"]').focus()
   await page.getByRole('button', { name: 'Task actions: Finish slides' }).click()
   await page.getByRole('menuitem', { name: 'Restore task' }).click()
-  await expect.poll(async () => (await owner.get(`${V1}/tasks/${block.task.id}`)).body.task.archivedAt).toBeNull()
+  await expect.poll(async () => (await owner.get<{ task: Contract.Task }>(`${V1}/tasks/${block.task!.id}`)).body.task.archivedAt).toBeNull()
 })
 
 test('a large pad stays responsive, keyboard navigation reaches later windows', async ({ app, owner, page }) => {
-  const pad = (await owner.post(`${V1}/pads`, { name: 'Large pad' })).body.pad
+  const pad = (await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name: 'Large pad' })).body.pad
   let prev: string | null = null
   for (let i = 0; i < 450; i++) {
-    const res: any = await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'text', content: [{ type: 'text', text: `line ${i}` }], afterId: prev })
+    const res: import('../helpers/client').ApiResponse<PadContract.PadBlockResult> = await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'text', content: [{ type: 'text', text: `line ${i}` }], afterId: prev })
     prev = res.body.block.id
   }
   await signIn(page, app)
@@ -321,10 +344,10 @@ test('a large pad stays responsive, keyboard navigation reaches later windows', 
   await page.keyboard.type(' edited')
   expect(Date.now() - t0).toBeLessThan(3000)
   await expect.poll(async () => summary(await (async () => {
-    const out: any[] = []
+    const out: PadContract.PadBlock[] = []
     let cursor: string | null = null
     do {
-      const res: any = await owner.get(`${V1}/pads/${pad.id}/blocks?limit=200${cursor ? `&cursor=${cursor}` : ''}`)
+      const res: import('../helpers/client').ApiResponse<PadContract.PadBlockPage> = await owner.get<PadContract.PadBlockPage>(`${V1}/pads/${pad.id}/blocks?limit=200${cursor ? `&cursor=${cursor}` : ''}`)
       out.push(...res.body.items)
       cursor = res.body.nextCursor
     } while (cursor)
@@ -335,8 +358,8 @@ test('a large pad stays responsive, keyboard navigation reaches later windows', 
 })
 
 test('touch-sized screens keep block controls reachable without hover @mobile', async ({ app, owner, page }) => {
-  const pad = (await owner.post(`${V1}/pads`, { name: 'Phone capture' })).body.pad
-  await owner.post(`${V1}/pads/${pad.id}/blocks`, { type: 'text', content: [{ type: 'text', text: 'Make me a task' }] })
+  const pad = (await owner.post<{ pad: PadContract.Pad }>(`${V1}/pads`, { name: 'Phone capture' })).body.pad
+  await owner.post<PadContract.PadBlockResult>(`${V1}/pads/${pad.id}/blocks`, { type: 'text', content: [{ type: 'text', text: 'Make me a task' }] })
   await page.setViewportSize({ width: 390, height: 844 })
   await signIn(page, app)
   await page.goto(`${app.url}/pads/${pad.id}`)

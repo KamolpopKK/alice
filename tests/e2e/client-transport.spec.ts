@@ -1,3 +1,4 @@
+import type * as ClientContract from '../../src/client/client'
 import { expect, signIn, test } from './fixtures'
 
 test('the dashboard talks only to Client API v1 and resumes its live stream', async ({ app, owner, page }) => {
@@ -18,7 +19,7 @@ test('the dashboard talks only to Client API v1 and resumes its live stream', as
 
   // การแก้จากที่อื่นมาถึงผ่าน /client/v1/events
   const taskId = new URL(page.url()).pathname.split('/').pop()!
-  await owner.patch(`/client/v1/tasks/${taskId}`, { title: 'Transport check (renamed elsewhere)' })
+  await owner.patch<ClientContract.TaskResult>(`/client/v1/tasks/${taskId}`, { title: 'Transport check (renamed elsewhere)' })
   await expect(page.getByRole('heading', { name: 'Transport check (renamed elsewhere)' })).toBeVisible()
 
   expect(legacy).toEqual([])

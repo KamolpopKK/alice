@@ -43,7 +43,7 @@ export function storedCapability(home: string, workspaceId: string, holder: Capa
   }
 }
 
-export async function call(baseUrl: string, p: string, init: { token?: string | null; method?: string; body?: unknown; headers?: Record<string, string> } = {}) {
+export async function call<T = unknown>(baseUrl: string, p: string, init: { token?: string | null; method?: string; body?: unknown; headers?: Record<string, string> } = {}) {
   const headers: Record<string, string> = { ...(init.headers ?? {}) }
   if (init.token) headers.authorization = `Bearer ${init.token}`
   if (init.body !== undefined) headers['content-type'] = 'application/json'
@@ -55,7 +55,7 @@ export async function call(baseUrl: string, p: string, init: { token?: string | 
   } catch {
     /* not JSON */
   }
-  return { status: res.status, data: data as any }
+  return { status: res.status, data: data as T }
 }
 
 export async function waitFor(check: () => boolean | Promise<boolean>, timeoutMs = 15_000): Promise<void> {
@@ -69,7 +69,7 @@ export async function waitFor(check: () => boolean | Promise<boolean>, timeoutMs
 /** Stops every daemon started under the test homes (SIGTERM, graceful). */
 export async function stopLocalDaemons(): Promise<void> {
   for (const home of homes.splice(0)) {
-    let workspaces: { id: string }[] = []
+    let workspaces: { id: string }[]
     try {
       workspaces = listWorkspaces(home)
     } catch {

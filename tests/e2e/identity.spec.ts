@@ -3,9 +3,10 @@ import { test as base, expect } from '@playwright/test'
 import { startApp, type RunningApp } from '../helpers/app'
 
 // spec นี้ต้องการ server ที่ยังไม่ bootstrap จึงไม่ใช้ fixture owner
-const test = base.extend<{}, { app: RunningApp }>({
+const test = base.extend<Record<never, never>, { app: RunningApp }>({
   app: [
-    async ({}, use) => {
+    async ({ browserName }, use) => {
+      void browserName
       const app = await startApp()
       await use(app)
       await app.stop()

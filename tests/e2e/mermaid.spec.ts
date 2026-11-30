@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import AxeBuilder from '@axe-core/playwright'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -17,7 +19,7 @@ test('Mermaid renders four diagram types, isolates errors and follows the theme 
     fence('this is invalid mermaid'),
     '```js\nconst unchanged = true\n```',
   ].join('\n\n')
-  const doc = (await owner.post('/api/documents', { title: 'Mermaid coverage', body })).body.document
+  const doc = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Mermaid coverage', body })).body.document
   await signIn(page, app)
   await page.goto(`${app.url}/documents/${doc.id}`)
   const images = page.locator('.document-body .mermaid-diagram img')
@@ -37,7 +39,7 @@ test('Mermaid renders four diagram types, isolates errors and follows the theme 
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.screenshot({ path: test.info().outputPath('mermaid-dark.png'), fullPage: true })
-  expect((await owner.get(`/api/documents/${doc.id}`)).body.document.body).toBe(body)
+  expect((await owner.get<{ document: Contract.DocumentDetail }>(`/api/documents/${doc.id}`)).body.document.body).toBe(body)
 
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
   await page.getByRole('radio', { name: 'Markdown' }).click()
@@ -55,14 +57,14 @@ test('Mermaid renders four diagram types, isolates errors and follows the theme 
 })
 
 test('shared Mermaid renderer covers task, comments and project and blocks active content @mobile', async ({ app, owner, page }) => {
-  const project = (await owner.post('/api/projects', { name: 'Diagram project', description: fence(flow) })).body.project
+  const project = (await owner.post<ClientContract.ProjectResult>('/api/projects', { name: 'Diagram project', description: fence(flow) })).body.project
   const description = [
     fence(flow),
     fence('%%{init: {"securityLevel":"loose", "htmlLabels":true}}%%\nflowchart LR\n  A["<img src=x onerror=alert(1)>"] --> B[Safe]\n  click B "javascript:alert(1)"'),
     fence('flowchart LR\n  X@{ img: "https://example.invalid/private-content" }'),
     fence('flowchart LR\n  A --> B\n  style A fill:url(https://example.invalid/private-content)'),
   ].join('\n\n')
-  const task = (await owner.post('/api/tasks', { title: 'Diagram task', description, projectId: project.id })).body.task
+  const task = (await owner.post<ClientContract.TaskResult>('/api/tasks', { title: 'Diagram task', description, projectId: project.id })).body.task
   const dialogs: string[] = []
   const external: string[] = []
   page.on('dialog', async (dialog) => { dialogs.push(dialog.message()); await dialog.dismiss() })
@@ -93,7 +95,7 @@ async function settle(page: import('@playwright/test').Page, theme: string) {
 
 test('the expanded diagram viewer fits, zooms and pans the rendered image without rendering again @mobile', async ({ app, owner, page }, info) => {
   const body = ['Before the diagrams.', fence(flow), fence(bigFlow()), fence('this is invalid mermaid'), 'After the diagrams.'].join('\n\n')
-  const doc = (await owner.post('/api/documents', { title: 'Diagram viewer', body })).body.document
+  const doc = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Diagram viewer', body })).body.document
   await signIn(page, app)
   await page.goto(`${app.url}/documents/${doc.id}`)
   const inline = page.locator('.document-body .mermaid-diagram img')
@@ -218,11 +220,11 @@ test('the expanded diagram viewer fits, zooms and pans the rendered image withou
   await page.keyboard.press('Escape')
   await expect(viewer).toHaveCount(0)
   await expect(expand.nth(1)).toBeFocused()
-  expect((await owner.get(`/api/documents/${doc.id}`)).body.document.body).toBe(body)
+  expect((await owner.get<{ document: Contract.DocumentDetail }>(`/api/documents/${doc.id}`)).body.document.body).toBe(body)
 })
 
 test('the diagram viewer nests above the focus reader and the editor preview', async ({ app, owner, page }) => {
-  const doc = (await owner.post('/api/documents', { title: 'Nested viewer', body: `Intro.\n\n${fence(flow)}` })).body.document
+  const doc = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Nested viewer', body: `Intro.\n\n${fence(flow)}` })).body.document
   await signIn(page, app)
   await page.goto(`${app.url}/documents/${doc.id}`)
   await page.getByRole('button', { name: 'Focus reader', exact: true }).click()
@@ -256,5 +258,5 @@ test('the diagram viewer nests above the focus reader and the editor preview', a
   await expect(viewer).toHaveCount(0)
   await expect(page.locator('.doc-editor-content[contenteditable="true"]')).toBeVisible()
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
-  expect((await owner.get(`/api/documents/${doc.id}`)).body.document.revision).toBe(doc.revision)
+  expect((await owner.get<{ document: Contract.DocumentDetail }>(`/api/documents/${doc.id}`)).body.document.revision).toBe(doc.revision)
 })

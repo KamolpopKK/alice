@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { validateManifest, prepareStage, jobPath, writeJson, readJson, hash, probe, runTool, fail, visualHash, isMain, cliError } from './demo-core.mjs'
+import { validateManifest, prepareStage, jobPath, writeJson, readJson, hash, probe, runTool, fail, visualHash, isMain } from './demo-core.mjs'
 import { captureInputHash } from './demo-capture.mjs'
 import { openHtmlScene, htmlInputHash } from './demo-html.mjs'
 import { verifyAudio, makeSubtitles } from './demo-render.mjs'

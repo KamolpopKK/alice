@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from 'react'
 
 export interface BlockMenuItem {
   label: string
@@ -33,11 +33,11 @@ export function BlockMenu({
 }) {
   const [innerOpen, setInnerOpen] = useState(false)
   const open = controlledOpen ?? innerOpen
-  const setOpen = (next: boolean | ((o: boolean) => boolean)) => {
+  const setOpen = useCallback((next: boolean | ((o: boolean) => boolean)) => {
     const value = typeof next === 'function' ? next(open) : next
     setInnerOpen(value)
     onOpenChange?.(value)
-  }
+  }, [open, onOpenChange])
   const buttonRef = useRef<HTMLButtonElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const menuId = useId()
@@ -58,7 +58,7 @@ export function BlockMenu({
     }
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)
-  }, [open])
+  }, [open, setOpen])
 
   const close = (refocus = true) => {
     setOpen(false)

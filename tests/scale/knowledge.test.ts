@@ -1,3 +1,6 @@
+import type { ErrorBody } from '../../src/shared/errors'
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -18,10 +21,7 @@ const stats = (values: number[]) => {
   const sorted = [...values].sort((a, b) => a - b)
   return { samples: values.length, p50: sorted[Math.floor(sorted.length * .5)], p95: sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * .95) - 1)], max: sorted.at(-1) }
 }
-const ok = (r: {
-  status: number
-  body: any
-}) => {
+const ok = <T>(r: { status: number; body: T }): T => {
   if (r.status !== 200) throw new Error(`Unexpected HTTP ${r.status}: ${JSON.stringify(r.body)}`)
   return r.body
 }
@@ -37,7 +37,7 @@ beforeAll(async () => {
   fixture = await seedKnowledge(dataDir)
   app = await startApp({ dataDir, env: { ALICE_CLIENT_RATE_LIMIT: '100000' } })
   client = new HttpClient(app.url)
-  ok(await client.post('/api/auth/login', { username: SCALE_OWNER.username, password: SCALE_OWNER.password }))
+  ok(await client.post<ClientContract.SignedIn>('/api/auth/login', { username: SCALE_OWNER.username, password: SCALE_OWNER.password }))
 })
 afterAll(async () => {
   if (!app) return
@@ -68,9 +68,9 @@ const start = performance.now()
 })
 it('sustains ten readers and five independent writers for one hundred operations each', async () => {
   const readTimes: number[] = [], writeTimes: number[] = []
-  const bodies = await Promise.all(Array.from({ length: 5 }, (_, i) => client.get(`/api/documents/${knowledgeDocId(9992 + i)}`).then(ok).then((r) => r.document.body as string)))
+  const bodies = await Promise.all(Array.from({ length: 5 }, (_, i) => client.get<{ document: Contract.DocumentDetail }>(`/api/documents/${knowledgeDocId(9992 + i)}`).then(ok).then((r) => r.document.body as string)))
   for (let i = 0; i < 10; i++)await read(i)
-  for (let i = 0; i < 5; i++) { ok(await client.patch(`/client/v1/documents/${knowledgeDocId(9992 + i)}`, { body: bodies[i] + '\n\nwarm-up writer ' + i })) }
+  for (let i = 0; i < 5; i++) { ok(await client.patch<ClientContract.DocumentResult>(`/client/v1/documents/${knowledgeDocId(9992 + i)}`, { body: bodies[i] + '\n\nwarm-up writer ' + i })) }
   const readers = Array.from({ length: 10 }, (_, reader) => (async () => {    
 for (let n = 0; n < 100; n++) {      
 const t = performance.now()
@@ -81,7 +81,7 @@ const t = performance.now()
   const writers = Array.from({ length: 5 }, (_, writer) => (async () => {    
 for (let n = 0; n < 100; n++) {      
 const t = performance.now()
-      ok(await client.patch(`/client/v1/documents/${knowledgeDocId(9992 + writer)}`, { body: bodies[writer] + `\n\nwriter ${writer} operation ${n}` }))
+      ok(await client.patch<ClientContract.DocumentResult>(`/client/v1/documents/${knowledgeDocId(9992 + writer)}`, { body: bodies[writer] + `\n\nwriter ${writer} operation ${n}` }))
       writeTimes.push(performance.now() - t)    
 }  
 })())
@@ -93,7 +93,7 @@ const t = performance.now()
   expect(reads.p95).toBeLessThanOrEqual(800)
   expect(writes.p95).toBeLessThanOrEqual(1000)
   for (let writer = 0; writer < 5; writer++) {    
-const d = ok(await client.get(`/api/documents/${knowledgeDocId(9992 + writer)}`)).document
+const d = ok(await client.get<{ document: Contract.DocumentDetail }>(`/api/documents/${knowledgeDocId(9992 + writer)}`)).document
     expect(d.revision).toBe(102)
     expect(d.body).toBe(bodies[writer] + `\n\nwriter ${writer} operation 99`)  
 }
@@ -103,9 +103,9 @@ const d = ok(await client.get(`/api/documents/${knowledgeDocId(9992 + writer)}`)
   db.close()
 })
 it('reports deliberate same-topic revision conflicts separately from successful latency samples', async () => {
-  const t = ok(await client.get(`/client/v1/knowledge/topics/${fixture.topicId}`)).topic
-  const outcomes = await Promise.all(Array.from({ length: 5 }, (_, i) => client.patch(`/client/v1/knowledge/topics/${t.id}`, { name: `Concurrent topic ${i}`, expectedRevision: t.revision, mutationId: crypto.randomUUID() })))
+  const t = ok(await client.get<{ topic: Contract.KnowledgeTopic }>(`/client/v1/knowledge/topics/${fixture.topicId}`)).topic
+  const outcomes = await Promise.all(Array.from({ length: 5 }, (_, i) => client.patch<Contract.KnowledgeTopicResult | ErrorBody>(`/client/v1/knowledge/topics/${t.id}`, { name: `Concurrent topic ${i}`, expectedRevision: t.revision, mutationId: crypto.randomUUID() })))
   expect(outcomes.filter((r) => r.status === 200)).toHaveLength(1)
-  expect(outcomes.filter((r) => r.status === 409 && r.body.error.code === 'CONFLICT')).toHaveLength(4)
+  expect(outcomes.filter((r) => r.status === 409 && 'error' in r.body && r.body.error.code === 'CONFLICT')).toHaveLength(4)
   latencies.deliberateConflicts = { successes: 1, conflicts: 4, excludedFromLatencySamples: true }
 })

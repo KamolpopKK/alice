@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -36,7 +38,7 @@ describe('alice CLI domain workflows', () => {
     await alice(home, ['profile', 'add', 'work', '--server', app.url])
     const login = await startAlice(home, ['auth', 'login', '--no-browser'])
     const [, code] = await login.waitForStderr(/code ([A-Z]{4}-[A-Z]{4})/)
-    await member.post('/client/v1/device/approve', { userCode: code })
+    await member.post<{ session: Contract.ClientSessionInfo }>('/client/v1/device/approve', { userCode: code })
     expect((await login.done).code).toBe(0)
     me = (await json(['whoami'])).actor
   })
@@ -133,15 +135,15 @@ describe('alice CLI domain workflows', () => {
   })
 
   it('never resolves an ambiguous or unknown name to a mutation target', async () => {
-    await owner.post('/client/v1/projects', { name: 'Ops' })
-    await owner.post('/client/v1/projects', { name: 'ops' })
-    const before = (await owner.get('/client/v1/tasks?q=Ambiguity')).body.items.length
+    await owner.post<ClientContract.ProjectResult>('/client/v1/projects', { name: 'Ops' })
+    await owner.post<ClientContract.ProjectResult>('/client/v1/projects', { name: 'ops' })
+    const before = (await owner.get<Contract.Page<Contract.Task>>('/client/v1/tasks?q=Ambiguity')).body.items.length
     const ambiguous = await run(['task', 'create', '--title', 'Ambiguity check', '--project', 'Ops'])
     expect(ambiguous.code).toBe(2)
     expect(ambiguous.stderr).toMatch(/matches 2 projects: prj_\w+, prj_\w+/)
     const unknown = await run(['task', 'create', '--title', 'Ambiguity check', '--project', 'Nowhere'])
     expect(unknown.code).toBe(4)
-    expect((await owner.get('/client/v1/tasks?q=Ambiguity')).body.items.length).toBe(before)
+    expect((await owner.get<Contract.Page<Contract.Task>>('/client/v1/tasks?q=Ambiguity')).body.items.length).toBe(before)
     expect((await run(['task', 'show', 'tsk_doesnotexist000000'])).code).toBe(4)
     expect((await run(['task', 'create', '--title', ''])).code).toBe(2)
   })
@@ -150,7 +152,7 @@ describe('alice CLI domain workflows', () => {
     const body = 'บันทึกการออกแบบ\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nTrailing spaces kept:   \n\n'
     const file = path.join(tempDataDir('cli-doc'), 'design.md')
     fs.writeFileSync(file, body)
-    const task = (await owner.post('/client/v1/tasks', { title: 'Doc target' })).body.task
+    const task = (await owner.post<ClientContract.TaskResult>('/client/v1/tasks', { title: 'Doc target' })).body.task
     const knowledgeOwner = await createAgent(owner, 'Knowledge CLI Bot')
     const doc = await json([
       'doc', 'create', '--title', 'Design notes', '--body-file', file, '--task', task.id,
@@ -216,22 +218,22 @@ describe('alice CLI domain workflows', () => {
     expect(events.every((e) => typeof e.verb === 'string')).toBe(true)
     const results = await json(['search', 'onboarding', '--kind', 'task'])
     expect(results[0]).toMatchObject({ kind: 'task', title: 'Design onboarding' })
-    expect(results[0].snippet).not.toMatch(/[\u0001\u0002]/)
+    expect(Array.from(results[0].snippet as string).some((char) => [1, 2].includes(char.charCodeAt(0)))).toBe(false)
   })
 
   it('creates work an MCP agent can claim, with attribution intact on both sides', async () => {
     const created = await json(['task', 'create', '--title', 'Agent pickup', '--status', 'ready'])
     const bot = await createAgent(owner, 'Pickup Bot')
     const mcp = await connectMcp(app.url, bot.token)
-    const claim = await mcp.ok('claim_task', { id: created.id })
-    expect(claim.task.assignee.displayName).toBe('Pickup Bot')
+    const claim = await mcp.ok<ClientContract.TaskResult>('claim_task', { id: created.id })
+    expect(claim.task.assignee!.displayName).toBe('Pickup Bot')
     await mcp.close()
     const seen = await json(['task', 'show', created.id])
     expect(seen).toMatchObject({ status: 'in_progress', assignee: { displayName: 'Pickup Bot', kind: 'agent' }, createdBy: { displayName: 'Mia Member', kind: 'human' } })
   })
 
   it('opens resources in Desktop when registered and falls back to the Web URL', async () => {
-    const task = (await owner.post('/client/v1/tasks', { title: 'Open me' })).body.task
+    const task = (await owner.post<ClientContract.TaskResult>('/client/v1/tasks', { title: 'Open me' })).body.task
     const web = await alice(home, ['open', 'task', task.id, '--print', '--json'], { extraEnv: { ALICE_DESKTOP: '0' } })
     expect(JSON.parse(web.stdout)).toEqual({ via: 'web', url: `${app.url}/tasks/${task.id}`, profile: 'work' })
     const desktop = await alice(home, ['open', 'task', task.id, '--print'], { extraEnv: { ALICE_DESKTOP: '1' } })

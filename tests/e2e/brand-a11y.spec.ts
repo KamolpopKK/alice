@@ -1,3 +1,4 @@
+import type * as Contract from '../../src/shared/contracts'
 import { accountButton } from './fixtures'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
@@ -17,7 +18,7 @@ for (const scheme of ['light', 'dark'] as const) {
     const app = await startApp()
     try {
       const owner = await bootstrapOwner(app)
-      const invite = (await owner.post('/client/v1/invites', { note: 'a11y' })).body.url as string
+      const invite = (await owner.post<{ invite: Contract.InviteInfo; url: string }>('/client/v1/invites', { note: 'a11y' })).body.url as string
       const ctx = await browser.newContext({ colorScheme: scheme, viewport: { width: 1440, height: 900 } })
       const page = await ctx.newPage()
       await page.goto(`${app.url}/login`)

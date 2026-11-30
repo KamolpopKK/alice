@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import { accountButton } from './fixtures'
 import { startApp } from '../helpers/app'
 import { bootstrapOwner, OWNER } from '../helpers/client'
@@ -44,7 +46,7 @@ test('approved page-level states show Alice with the exact line; inline empties 
     await expect(page.locator('img.mascot')).toHaveCount(0)
 
     // มีงานแล้ว → ไม่แสดง Alice
-    const task = (await owner.post('/client/v1/tasks', { title: 'Mine now', assigneeId: (await owner.get('/client/v1/auth/me')).body.actor.id })).body.task
+    const task = (await owner.post<ClientContract.TaskResult>('/client/v1/tasks', { title: 'Mine now', assigneeId: (await owner.get<{ actor: Contract.PublicActor; csrfToken: string | null; via?: string }>('/client/v1/auth/me')).body.actor.id })).body.task
     await page.goto(`${app.url}/my-tasks`)
     await expect(page.getByText(task.title)).toBeVisible()
     await expect(page.locator('img.mascot')).toHaveCount(0)
@@ -86,7 +88,7 @@ test('a page whose data cannot load offers a calm retry, and validation errors s
   const app = await startApp()
   try {
     const owner = await bootstrapOwner(app)
-    const task = (await owner.post('/client/v1/tasks', { title: 'Comes back after retry' })).body.task
+    const task = (await owner.post<ClientContract.TaskResult>('/client/v1/tasks', { title: 'Comes back after retry' })).body.task
     await page.goto(`${app.url}/login`)
     await page.getByLabel('Username').fill(OWNER.username)
     await page.getByLabel('Password', { exact: true }).fill(OWNER.password)

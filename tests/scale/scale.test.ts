@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -52,7 +54,7 @@ beforeAll(async () => {
   const { agentToken } = await seedScale(dataDir)
   app = await startApp({ dataDir })
   client = new HttpClient(app.url)
-  ok(await client.post('/api/auth/login', { username: SCALE_OWNER.username, password: SCALE_OWNER.password }))
+  ok(await client.post<ClientContract.SignedIn>('/api/auth/login', { username: SCALE_OWNER.username, password: SCALE_OWNER.password }))
   mcp = await connectMcp(app.url, agentToken)
 })
 afterAll(async () => {
@@ -66,23 +68,23 @@ afterAll(async () => {
 
 describe(`operating envelope: ${ENVELOPE.humans} humans, ${ENVELOPE.agents} agents, ${ENVELOPE.tasks} tasks`, () => {
   it('holds the seeded envelope', async () => {
-    const actors = ok(await client.get('/api/actors')) as any
-    expect(actors.items.filter((a: any) => a.kind === 'human')).toHaveLength(ENVELOPE.humans)
-    expect(actors.items.filter((a: any) => a.kind === 'agent')).toHaveLength(ENVELOPE.agents)
+    const actors = ok(await client.get<{ items: Contract.PublicActor[] }>('/api/actors'))
+    expect(actors.items.filter((a) => a.kind === 'human')).toHaveLength(ENVELOPE.humans)
+    expect(actors.items.filter((a) => a.kind === 'agent')).toHaveLength(ENVELOPE.agents)
     const metrics = await (await fetch(`${app.url}/readyz`)).json()
     expect(metrics.status).toBe('ready')
   })
 
   it('serves list, board, search, context, activity and mutations within budget', async () => {
-    const projects = (ok(await client.get('/api/projects')) as any).items
+    const projects = (ok(await client.get<{ items: Contract.Project[] }>('/api/projects'))).items
     const projectId = projects[3].id
-    await measure('list tasks (filtered, sorted)', (i) => client.get(`/api/tasks?projectId=${projectId}&status=ready,in_progress&sort=${['priority', 'due', 'updated'][Math.abs(i) % 3]}&limit=50`).then(ok))
+    await measure('list tasks (filtered, sorted)', (i) => client.get<Contract.Page<Contract.Task>>(`/api/tasks?projectId=${projectId}&status=ready,in_progress&sort=${['priority', 'due', 'updated'][Math.abs(i) % 3]}&limit=50`).then(ok))
     await measure('list tasks (page 3 via cursor)', async () => {
       let cursor = ''
-      for (let p = 0; p < 3; p++) cursor = (ok(await client.get(`/api/tasks?limit=50&sort=updated${cursor ? `&cursor=${cursor}` : ''}`)) as any).nextCursor
+      for (let p = 0; p < 3; p++) cursor = (ok(await client.get<Contract.Page<Contract.Task>>(`/api/tasks?limit=50&sort=updated${cursor ? `&cursor=${cursor}` : ''}`))).nextCursor!
     })
-    await measure('board (6 columns × 50)', () => client.get(`/api/board?projectId=${projectId}`).then(ok))
-    await measure('my tasks', () => client.get('/api/tasks?assigneeId=me&limit=100&sort=due').then(ok))
+    await measure('board (6 columns × 50)', () => client.get<ClientContract.Board>(`/api/board?projectId=${projectId}`).then(ok))
+    await measure('my tasks', () => client.get<Contract.Page<Contract.Task>>('/api/tasks?assigneeId=me&limit=100&sort=due').then(ok))
     const searches = [
       '/api/search?q=billing&limit=20',
       '/api/search?q=invoice%20report&limit=20',
@@ -93,12 +95,12 @@ describe(`operating envelope: ${ENVELOPE.humans} humans, ${ENVELOPE.agents} agen
       '/api/documents?q=bodyterm-12&ownerId=none&limit=20',
     ]
     await measure('full-text search', (i) => client.get(searches[Math.abs(i) % searches.length]).then(ok))
-    const sample = (ok(await client.get('/api/tasks?limit=50&sort=created')) as any).items
-    await measure('task context (MCP)', (i) => mcp.ok('get_task_context', { id: sample[Math.abs(i) % sample.length].id }))
-    await measure('list_tasks (MCP)', () => mcp.ok('list_tasks', { status: ['ready'], assigneeId: ['none'], limit: 50 }))
-    await measure('recent activity', () => client.get('/api/activity?limit=50').then(ok))
-    await measure('create task', (i) => client.post('/api/tasks', { title: `Scale create ${i}`, projectId, labels: ['scale'] }).then(ok))
-    await measure('update task', (i) => client.patch(`/api/tasks/${sample[Math.abs(i) % sample.length].id}`, { priority: ['low', 'high'][Math.abs(i) % 2] }).then(ok))
+    const sample = (ok(await client.get<Contract.Page<Contract.Task>>('/api/tasks?limit=50&sort=created'))).items
+    await measure('task context (MCP)', (i) => mcp.ok<Contract.TaskContext>('get_task_context', { id: sample[Math.abs(i) % sample.length].id }))
+    await measure('list_tasks (MCP)', () => mcp.ok<Contract.Page<Contract.Task>>('list_tasks', { status: ['ready'], assigneeId: ['none'], limit: 50 }))
+    await measure('recent activity', () => client.get<Contract.Page<Contract.ActivityEvent>>('/api/activity?limit=50').then(ok))
+    await measure('create task', (i) => client.post<ClientContract.TaskResult>('/api/tasks', { title: `Scale create ${i}`, projectId, labels: ['scale'] }).then(ok))
+    await measure('update task', (i) => client.patch<ClientContract.TaskResult>(`/api/tasks/${sample[Math.abs(i) % sample.length].id}`, { priority: ['low', 'high'][Math.abs(i) % 2] }).then(ok))
 
     for (const [name, budget] of Object.entries(BUDGETS_MS)) {
       expect(results[name]?.p95, `${name} p95 ${results[name]?.p95}ms > ${budget}ms`).toBeLessThanOrEqual(budget)

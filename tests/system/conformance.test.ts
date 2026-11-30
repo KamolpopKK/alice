@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import path from 'node:path'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -49,12 +51,12 @@ function shape(value: unknown): unknown {
 /** The shared conformance scenario. Returns normalized observations for cross-transport comparison. */
 async function scenario(mcp: McpHandle, label: string) {
   const out: Record<string, unknown> = {}
-  const project = await mcp.ok('create_project', { name: `Conformance ${label}` })
-  const task = await mcp.ok('create_task', { title: `Task ${label}`, projectId: project.project.id, status: 'ready', labels: ['conf'] })
-  out.list = shape(await mcp.ok('list_tasks', { projectId: [project.project.id], status: ['ready'] }))
-  out.claim = shape(await mcp.ok('claim_task', { id: task.task.id }))
-  out.claimAgain = await mcp.call('claim_task', { id: task.task.id }).then((r) => r.error)
-  const doc = await mcp.ok('create_document', {
+  const project = await mcp.ok<ClientContract.ProjectResult>('create_project', { name: `Conformance ${label}` })
+  const task = await mcp.ok<ClientContract.TaskResult>('create_task', { title: `Task ${label}`, projectId: project.project.id, status: 'ready', labels: ['conf'] })
+  out.list = shape(await mcp.ok<Contract.Page<Contract.Task>>('list_tasks', { projectId: [project.project.id], status: ['ready'] }))
+  out.claim = shape(await mcp.ok<ClientContract.TaskResult>('claim_task', { id: task.task.id }))
+  out.claimAgain = await mcp.call<ClientContract.TaskResult>('claim_task', { id: task.task.id }).then((r) => r.error)
+  const doc = await mcp.ok<ClientContract.DocumentResult>('create_document', {
     title: `Doc ${label}`,
     body: `Conformance-${label}-knowledge reference`,
     tags: ['guide'],
@@ -62,25 +64,25 @@ async function scenario(mcp: McpHandle, label: string) {
     status: 'draft',
   })
   out.documentCreate = shape(doc)
-  out.review = shape(await mcp.ok('review_document', { id: doc.document.id, expectedRevision: 1 }))
-  out.documentSearch = shape(await mcp.ok('search_documents', {
+  out.review = shape(await mcp.ok<ClientContract.DocumentResult>('review_document', { id: doc.document.id, expectedRevision: 1 }))
+  out.documentSearch = shape(await mcp.ok<Contract.Page<Contract.DocumentSummary>>('search_documents', {
     q: `Conformance-${label}-knowledge`,
     tag: ['guide'],
     status: ['current'],
   }))
-  const related = await mcp.ok('create_document', { title: `Related ${label}`, body: 'Peer reference' })
-  out.relate = shape(await mcp.ok('link_document_relation', { id: doc.document.id, targetId: related.document.id, type: 'related' }))
-  out.documentRelations = shape(await mcp.ok('list_document_relations', { id: doc.document.id, direction: 'outgoing', type: ['related'] }))
-  await mcp.ok('link_document', { id: doc.document.id, taskId: task.task.id })
-  await mcp.ok('add_comment', { taskId: task.task.id, body: 'Working on it' })
-  out.context = shape(await mcp.ok('get_task_context', { id: task.task.id }))
-  const sub = await mcp.ok('create_task', { title: `Sub ${label}`, parentId: task.task.id })
-  out.cycle = (await mcp.call('set_task_parent', { id: task.task.id, parentId: sub.task.id })).error!.code
-  out.noSummary = (await mcp.call('complete_task', { id: task.task.id, summary: '' })).error!.code
-  out.complete = shape(await mcp.ok('complete_task', { id: task.task.id, summary: 'Delivered' }))
-  out.validation = (await mcp.call('create_task', { title: '' })).error!.code
-  out.notFound = await mcp.call('get_task', { id: 'tsk_nope' }).then((r) => r.error)
-  out.protected = (await mcp.call('archive_project', { id: (await mcp.ok('list_projects')).items[0].id })).error!.code
+  const related = await mcp.ok<ClientContract.DocumentResult>('create_document', { title: `Related ${label}`, body: 'Peer reference' })
+  out.relate = shape(await mcp.ok<ClientContract.DocumentRelationResult>('link_document_relation', { id: doc.document.id, targetId: related.document.id, type: 'related' }))
+  out.documentRelations = shape(await mcp.ok<Contract.Page<Contract.DocumentRelation>>('list_document_relations', { id: doc.document.id, direction: 'outgoing', type: ['related'] }))
+  await mcp.ok<ClientContract.LinkResult>('link_document', { id: doc.document.id, taskId: task.task.id })
+  await mcp.ok<ClientContract.CommentResult>('add_comment', { taskId: task.task.id, body: 'Working on it' })
+  out.context = shape(await mcp.ok<Contract.TaskContext>('get_task_context', { id: task.task.id }))
+  const sub = await mcp.ok<ClientContract.TaskResult>('create_task', { title: `Sub ${label}`, parentId: task.task.id })
+  out.cycle = (await mcp.call<ClientContract.TaskResult>('set_task_parent', { id: task.task.id, parentId: sub.task.id })).error!.code
+  out.noSummary = (await mcp.call<ClientContract.CompletionResult>('complete_task', { id: task.task.id, summary: '' })).error!.code
+  out.complete = shape(await mcp.ok<ClientContract.CompletionResult>('complete_task', { id: task.task.id, summary: 'Delivered' }))
+  out.validation = (await mcp.call<ClientContract.TaskResult>('create_task', { title: '' })).error!.code
+  out.notFound = await mcp.call<{ task: Contract.Task }>('get_task', { id: 'tsk_nope' }).then((r) => r.error)
+  out.protected = (await mcp.call<ClientContract.ProjectResult>('archive_project', { id: (await mcp.ok<{ items: Contract.Project[] }>('list_projects')).items[0].id })).error!.code
   return out
 }
 
@@ -102,7 +104,7 @@ describe('MCP conformance across transports', () => {
   })
 
   it('returns equivalent results and stable error codes for the same scenario', async () => {
-    const results: Record<string, any> = {}
+    const results: Record<string, Awaited<ReturnType<typeof scenario>>> = {}
     const labels: Record<string, string> = { remote: 'R1', stdio: 'S1' }
     for (const [name, connect] of Object.entries(transports)) {
       const handle = await connect()
@@ -112,20 +114,20 @@ describe('MCP conformance across transports', () => {
         await handle.close()
       }
     }
-    const normalize = (o: any) =>
+    const normalize = (o: unknown) =>
       JSON.parse(
         JSON.stringify(o)
           .replace(/\b(tsk|prj|doc|cmt|act|agt|usr)_[0-9a-z]{20}\b/g, '$1_<id>')
           .replace(/\b[RS]1\b/g, 'L1'),
       )
     expect(normalize(results.stdio)).toEqual(normalize(results.remote))
-    expect(results.remote.claimAgain.code).toBe('CLAIM_FAILED')
+    expect(results.remote.claimAgain).toMatchObject({ code: 'CLAIM_FAILED' })
     expect(results.remote.cycle).toBe('RELATIONSHIP_CYCLE')
     expect(results.remote.noSummary).toBe('VALIDATION_ERROR')
     expect(results.remote.validation).toBe('VALIDATION_ERROR')
-    expect(results.remote.notFound.code).toBe('NOT_FOUND')
+    expect(results.remote.notFound).toMatchObject({ code: 'NOT_FOUND' })
     expect(results.remote.protected).toBe('PROTECTED_RESOURCE')
-    expect(results.remote.complete.task.status).toBe('done')
+    expect(results.remote.complete).toMatchObject({ task: { status: 'done' } })
   })
 })
 
@@ -151,7 +153,7 @@ describe('stdio adapter setup errors', () => {
 
   it('reports revoked or invalid tokens without echoing them', async () => {
     const doomed = await createAgent(owner, 'Revoked Agent')
-    await owner.post(`/api/agent-tokens/${doomed.tokenId}/revoke`)
+    await owner.post<{ token: Contract.AgentTokenInfo }>(`/api/agent-tokens/${doomed.tokenId}/revoke`)
     const { error, stderr } = await failure({ ALICE_URL: app.url, ALICE_TOKEN: doomed.token })
     expect(error).toBeTruthy()
     expect(stderr).toContain('rejected the agent token')

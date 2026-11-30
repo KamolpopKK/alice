@@ -124,13 +124,11 @@ export class ProfileSession {
       this.forget()
       return { revoked: false, hadSession: false }
     }
-    let revoked = false
     try {
       await this.anonymousClient().auth.revoke(refreshToken)
-      revoked = true
     } finally {
       this.forget()
     }
-    return { revoked, hadSession: true }
+    return { revoked: true, hadSession: true }
   }
 }

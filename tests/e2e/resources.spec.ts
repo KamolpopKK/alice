@@ -1,3 +1,5 @@
+import type * as Contract from '../../src/shared/contracts'
+import type * as ClientContract from '../../src/client/client'
 import AxeBuilder from '@axe-core/playwright'
 import { createAgent } from '../helpers/client'
 import { expect, signIn, test } from './fixtures'
@@ -8,12 +10,12 @@ const stamp = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 
 test('Project Detail has Overview, Tasks, Documents and Activity tabs that deep-link', async ({ app, owner, page }) => {
   const s = stamp()
-  const project = (await owner.post(`${V1}/projects`, { name: `Tabs ${s}`, description: 'Ship the **portal**' })).body.project
-  await owner.post(`${V1}/tasks`, { title: `Open work ${s}`, projectId: project.id, priority: 'urgent' })
-  await owner.post(`${V1}/tasks`, { title: `Finished work ${s}`, projectId: project.id, status: 'done' })
-  const doc = (await owner.post(`${V1}/documents`, { title: `Portal brief ${s}`, body: 'Brief' })).body.document
-  await owner.post(`${V1}/documents/${doc.id}/links`, { projectId: project.id })
-  await owner.patch(`${V1}/projects/${project.id}`, { labels: ['portal'] })
+  const project = (await owner.post<ClientContract.ProjectResult>(`${V1}/projects`, { name: `Tabs ${s}`, description: 'Ship the **portal**' })).body.project
+  await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: `Open work ${s}`, projectId: project.id, priority: 'urgent' })
+  await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: `Finished work ${s}`, projectId: project.id, status: 'done' })
+  const doc = (await owner.post<ClientContract.DocumentResult>(`${V1}/documents`, { title: `Portal brief ${s}`, body: 'Brief' })).body.document
+  await owner.post<ClientContract.LinkResult>(`${V1}/documents/${doc.id}/links`, { projectId: project.id })
+  await owner.patch<ClientContract.ProjectResult>(`${V1}/projects/${project.id}`, { labels: ['portal'] })
   await signIn(page, app)
   await page.goto(`${app.url}/projects/${project.id}`)
   await expect(page.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
@@ -39,13 +41,13 @@ test('Project Detail has Overview, Tasks, Documents and Activity tabs that deep-
 
 test('documents link freely to tasks and projects, and the list filters archived ones', async ({ app, owner, page }) => {
   const s = stamp()
-  const task = (await owner.post(`${V1}/tasks`, { title: `Linked task ${s}` })).body.task
-  const project = (await owner.post(`${V1}/projects`, { name: `Linked project ${s}` })).body.project
-  const doc = (await owner.post(`${V1}/documents`, { title: `Free doc ${s}`, body: 'Body' })).body.document
-  await owner.post(`${V1}/documents/${doc.id}/links`, { taskId: task.id })
-  await owner.post(`${V1}/documents/${doc.id}/links`, { projectId: project.id })
-  const old = (await owner.post(`${V1}/documents`, { title: `Old doc ${s}`, body: 'Old' })).body.document
-  await owner.post(`${V1}/documents/${old.id}/archive`, {})
+  const task = (await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: `Linked task ${s}` })).body.task
+  const project = (await owner.post<ClientContract.ProjectResult>(`${V1}/projects`, { name: `Linked project ${s}` })).body.project
+  const doc = (await owner.post<ClientContract.DocumentResult>(`${V1}/documents`, { title: `Free doc ${s}`, body: 'Body' })).body.document
+  await owner.post<ClientContract.LinkResult>(`${V1}/documents/${doc.id}/links`, { taskId: task.id })
+  await owner.post<ClientContract.LinkResult>(`${V1}/documents/${doc.id}/links`, { projectId: project.id })
+  const old = (await owner.post<ClientContract.DocumentResult>(`${V1}/documents`, { title: `Old doc ${s}`, body: 'Old' })).body.document
+  await owner.post<ClientContract.DocumentResult>(`${V1}/documents/${old.id}/archive`, {})
   await signIn(page, app)
   await page.goto(`${app.url}/documents/${doc.id}`)
   const links = page.getByRole('region', { name: 'Linked to' })
@@ -65,8 +67,8 @@ test('documents link freely to tasks and projects, and the list filters archived
 
 test('quick and full search share result language and open the right resource', async ({ app, owner, page }) => {
   const s = stamp()
-  await owner.post(`${V1}/tasks`, { title: `Zebra task ${s}` })
-  const doc = (await owner.post(`${V1}/documents`, { title: `Zebra notes ${s}`, body: 'Stripes' })).body.document
+  await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: `Zebra task ${s}` })
+  const doc = (await owner.post<ClientContract.DocumentResult>(`${V1}/documents`, { title: `Zebra notes ${s}`, body: 'Stripes' })).body.document
   await signIn(page, app)
   await page.keyboard.press('ControlOrMeta+k')
   await page.keyboard.type(`Zebra notes ${s}`)
@@ -89,17 +91,17 @@ test('quick and full search share result language and open the right resource', 
 test('document discovery filters and explains the best match', async ({ app, owner, page }) => {
   const s = stamp()
   const agent = await createAgent(owner, `Knowledge owner ${s}`)
-  const project = (await owner.post(`${V1}/projects`, { name: `Knowledge project ${s}` })).body.project
-  const current = (await owner.post(`${V1}/documents`, {
+  const project = (await owner.post<ClientContract.ProjectResult>(`${V1}/projects`, { name: `Knowledge project ${s}` })).body.project
+  const current = (await owner.post<ClientContract.DocumentResult>(`${V1}/documents`, {
     title: `Release guide ${s}`,
     body: 'Deployment procedure',
     tags: [`ops-${s}`],
     searchKeywords: [`go-live-${s}`],
     ownerId: agent.id,
   })).body.document
-  await owner.post(`${V1}/documents/${current.id}/links`, { projectId: project.id })
-  await owner.post(`${V1}/documents/${current.id}/review`, { expectedRevision: 1, markCurrent: true })
-  await owner.post(`${V1}/documents`, {
+  await owner.post<ClientContract.LinkResult>(`${V1}/documents/${current.id}/links`, { projectId: project.id })
+  await owner.post<ClientContract.DocumentResult>(`${V1}/documents/${current.id}/review`, { expectedRevision: 1, markCurrent: true })
+  await owner.post<ClientContract.DocumentResult>(`${V1}/documents`, {
     title: `Old release guide ${s}`,
     body: 'Older deployment procedure',
     tags: ['legacy'],
@@ -125,8 +127,8 @@ test('document discovery filters and explains the best match', async ({ app, own
 for (const scheme of ['light', 'dark'] as const) {
   test(`Projects, Documents and Search pass axe and reflow at 320 px (${scheme})`, async ({ app, owner, page }) => {
     const s = stamp()
-    const project = (await owner.post(`${V1}/projects`, { name: `Axe project ${s}`, description: 'A description' })).body.project
-    const doc = (await owner.post(`${V1}/documents`, { title: `Axe doc ${s}`, body: 'Text', sourceUrl: 'https://example.com/a-very-long-source-url-that-should-wrap/on/narrow/screens' })).body.document
+    const project = (await owner.post<ClientContract.ProjectResult>(`${V1}/projects`, { name: `Axe project ${s}`, description: 'A description' })).body.project
+    const doc = (await owner.post<ClientContract.DocumentResult>(`${V1}/documents`, { title: `Axe doc ${s}`, body: 'Text', sourceUrl: 'https://example.com/a-very-long-source-url-that-should-wrap/on/narrow/screens' })).body.document
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' })
     await signIn(page, app)
     const paths = ['/projects', `/projects/${project.id}`, `/projects/${project.id}?tab=activity`, '/documents', `/documents/${doc.id}`, `/search?q=Axe`]
@@ -148,8 +150,8 @@ for (const scheme of ['light', 'dark'] as const) {
 
 test('a project plan shows dates, members, milestones and progress, and every change is attributed', async ({ app, owner, page }) => {
   const s = stamp()
-  const project = (await owner.post(`${V1}/projects`, { name: `Plan ${s}` })).body.project
-  for (const status of ['done', 'ready', 'ready', 'canceled']) await owner.post(`${V1}/tasks`, { title: `Plan task ${status} ${s}`, status, projectId: project.id })
+  const project = (await owner.post<ClientContract.ProjectResult>(`${V1}/projects`, { name: `Plan ${s}` })).body.project
+  for (const status of ['done', 'ready', 'ready', 'canceled']) await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: `Plan task ${status} ${s}`, status, projectId: project.id })
   const { createAgent } = await import('../helpers/client')
   const agent = await createAgent(owner, `Plan Bot ${s}`)
   await signIn(page, app)
@@ -163,7 +165,7 @@ test('a project plan shows dates, members, milestones and progress, and every ch
   await page.getByLabel('Target date').fill('2026-04-30')
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(plan).toContainText(/Mar 1, 2026|1 Mar 2026/)
-  expect((await owner.get(`${V1}/projects/${project.id}`)).body.project).toMatchObject({ startDate: '2026-03-01', targetDate: '2026-04-30' })
+  expect((await owner.get<{ project: Contract.Project }>(`${V1}/projects/${project.id}`)).body.project).toMatchObject({ startDate: '2026-03-01', targetDate: '2026-04-30' })
 
   await page.getByRole('button', { name: /^0 members$/ }).click()
   const members = page.getByRole('dialog', { name: 'Project members' })

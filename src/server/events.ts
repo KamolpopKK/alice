@@ -28,7 +28,8 @@ export interface ClientEventRecord {
 
 /** The wire shape of an event: audience is a routing detail and never leaves the server. */
 export function publicEvent(e: ClientEventRecord): Omit<ClientEventRecord, 'audience'> {
-  const { audience: _audience, origin, ...rest } = e
+  const { audience, origin, ...rest } = e
+  void audience
   return origin ? { ...rest, origin } : rest
 }
 
