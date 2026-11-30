@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+## 0.2.12 — 2026-11-30
+
+### Added
+
+- **`alice-setup` skill.** Prepare new or existing projects for verifiable coding-agent work: inspect
+  tooling, agree setup one topic at a time, and apply confirmed project guidance and checks. Available
+  through the existing CLI and Local integrations for Codex and Claude Code.
+
+### Changed
+
+- **Refresh all eight bundled skills to 0.2.12.** Update Desktop/CLI and restart the agent session to
+  load the latest skill content, including `alice-setup` and its supporting guides.
+- **Enforce ESLint 10 in development and CI.** Add shared `AGENTS.md` guidance, load it from
+  `CLAUDE.md`, and use explicit HTTP/MCP/SSE/Local/Desktop response types in test fixtures.
+  The complete development toolchain uses Node 24; the runtime remains compatible with Node >=22.
+
+### Fixed
+
+- **Pad block menu lifecycle.** Keep callback dependencies current when closing outside the menu,
+  reopening it and returning focus with Escape.
+- No database schema, Client API or MCP contract change.
+
 ## 0.2.11 — 2026-11-26
 
 ### Changed
