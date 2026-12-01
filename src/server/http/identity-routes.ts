@@ -6,6 +6,8 @@ import {
   bootstrapInput,
   createAgentInput,
   createInviteInput,
+  createAccessRequestInput,
+  decideAccessRequestInput,
   issueTokenInput,
   loginInput,
   startEmailAuthInput,
@@ -15,6 +17,7 @@ import type { AppContext } from '../context'
 import { getPublicActor, listActors } from '../domain/actors'
 import { revokeCurrentClientSession } from '../domain/client-sessions'
 import { EMAIL_AUTH_COOKIE, EMAIL_AUTH_TTL_SECONDS, emailAuthAvailable, startEmailAuth, verifyEmailAuth } from '../domain/email-auth'
+import { decideAccessRequest, finishAccessRequest, getOwnRequest, listAccessRequests, submitAccessRequest } from '../domain/access-requests'
 import {
   acceptInvite,
   acceptVerifiedInvite,
@@ -71,6 +74,24 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
     reply.clearCookie(EMAIL_AUTH_COOKIE, { path: '/' })
     setSessionCookie(ctx, reply, session)
     return { actor, csrfToken: session.csrfToken }
+  })
+
+  app.get('/auth/join/request', async (req) => ({ request: getOwnRequest(ctx, req.cookies[EMAIL_AUTH_COOKIE]) }))
+  app.post('/auth/join/request', { config: authRateLimit(ctx) }, async (req) => {
+    const { displayName } = parse(createAccessRequestInput, req.body)
+    return { request: submitAccessRequest(ctx, req.cookies[EMAIL_AUTH_COOKIE], displayName) }
+  })
+  app.post('/auth/join/session', { config: authRateLimit(ctx) }, async (req, reply) => {
+    const { actor, session } = finishAccessRequest(ctx, req.cookies[EMAIL_AUTH_COOKIE])
+    reply.clearCookie(EMAIL_AUTH_COOKIE, { path: '/' })
+    setSessionCookie(ctx, reply, session)
+    return { actor, csrfToken: session.csrfToken }
+  })
+  app.get('/access-requests', async (req) => ({ items: listAccessRequests(ctx, requireAuth(req)) }))
+  app.post('/access-requests/:id', async (req) => {
+    const { id } = parse(idParam, req.params)
+    const { decision } = parse(decideAccessRequestInput, req.body)
+    return { request: decideAccessRequest(ctx, requireAuth(req), id, decision) }
   })
 
   app.post('/auth/bootstrap', { config: authRateLimit(ctx) }, async (req, reply) => {

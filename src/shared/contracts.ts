@@ -24,6 +24,17 @@ export const EMAIL_AUTH_PURPOSES = ['sign-in', 'join', 'bootstrap', 'migrate', '
 export type EmailAuthPurpose = (typeof EMAIL_AUTH_PURPOSES)[number]
 export const startEmailAuthInput = z.object({ email: emailAddress, purpose: z.enum(EMAIL_AUTH_PURPOSES) })
 export const verifyEmailAuthInput = z.object({ code: z.string().regex(/^\d{8}$/) })
+export const createAccessRequestInput = z.object({ displayName: displayNameSchema })
+export const decideAccessRequestInput = z.object({ decision: z.enum(['approved', 'rejected']) })
+export interface AccessRequest {
+  id: string
+  email: string
+  displayName: string
+  status: 'pending' | 'approved' | 'rejected'
+  createdAt: string
+  decidedAt: string | null
+  decidedBy: string | null
+}
 export const createInviteInput = z.object({
   note: z.string().trim().max(200).default(''),
   expiresInHours: z.number().int().min(1).max(24 * 30).default(72),

@@ -7,6 +7,7 @@ import * as z from 'zod'
 import type { SavedView, createSavedViewInput } from '../shared/saved-views'
 import type {
   ActivityEvent,
+  AccessRequest,
   ApprovalRequest,
   ClientCredentials,
   ClientSessionInfo,
@@ -205,6 +206,9 @@ export class AliceClient {
       this.call<{ sent: true }>('POST', '/auth/email/start', { body: input }),
     verifyEmail: (code: string) => this.call<{ verified: true }>('POST', '/auth/email/verify', { body: { code } }),
     emailSession: () => this.call<SignedIn>('POST', '/auth/email/session', { body: {} }),
+    joinRequest: () => this.get<{ request: AccessRequest | null }>('/auth/join/request'),
+    submitJoinRequest: (displayName: string) => this.call<{ request: AccessRequest }>('POST', '/auth/join/request', { body: { displayName } }),
+    joinSession: () => this.call<SignedIn>('POST', '/auth/join/session', { body: {} }),
     /** Rotates a native client's refresh credential. */
     refresh: (refreshToken: string) => this.call<ClientCredentials>('POST', '/auth/refresh', { body: { refreshToken } }),
     /** Revokes a session using only its refresh credential (always succeeds; reveals nothing). */
@@ -218,6 +222,12 @@ export class AliceClient {
     lookup: (userCode: string) => this.call<{ request: DeviceRequestInfo }>('POST', '/device/lookup', { body: { userCode } }).then((r) => r.request),
     approve: (userCode: string) => this.call<{ session: ClientSessionInfo }>('POST', '/device/approve', { body: { userCode } }).then((r) => r.session),
     deny: (userCode: string) => this.call<{ denied: true }>('POST', '/device/deny', { body: { userCode } }),
+  }
+
+  readonly accessRequests = {
+    list: () => this.get<{ items: AccessRequest[] }>('/access-requests'),
+    decide: (id: string, decision: 'approved' | 'rejected') =>
+      this.call<{ request: AccessRequest }>('POST', `/access-requests/${enc(id)}`, { body: { decision } }),
   }
 
   readonly clientSessions = {

@@ -89,3 +89,31 @@ test('an invited member confirms their email before creating an account', async 
     await smtp.stop()
   }
 })
+
+test('a verified applicant waits for the Owner to approve access', async ({ page }) => {
+  const smtp = await startSmtp()
+  const server = await startApp({ env: smtp.env })
+  try {
+    const owner = await bootstrapOwner(server)
+    await page.goto(server.url + '/join')
+    await page.getByLabel('Email', { exact: true }).fill('applicant@example.test')
+    await page.getByRole('button', { name: 'Send code' }).click()
+    await expect(page.getByLabel('Verification code')).toBeVisible()
+    await page.getByLabel('Verification code').fill(smtp.lastCode() ?? '')
+    await page.getByRole('button', { name: 'Verify email' }).click()
+    await page.getByLabel('Display name').fill('Approved Applicant')
+    await page.getByRole('button', { name: 'Send request' }).click()
+    await expect(page.getByRole('status').filter({ hasText: 'waiting for the server administrator' })).toBeVisible()
+    const requests = await owner.get<{ items: { id: string }[] }>('/api/access-requests')
+    expect(requests.body.items).toHaveLength(1)
+    const decision = await owner.post(`/api/access-requests/${requests.body.items[0].id}`, { decision: 'approved' })
+    expect(decision.status).toBe(200)
+    await page.getByRole('button', { name: 'Check status' }).click()
+    await expect(page.getByRole('status').filter({ hasText: 'Your request was approved' })).toBeVisible()
+    await page.getByRole('button', { name: 'Enter Alice' }).click()
+    await expect(accountButton(page)).toBeVisible()
+  } finally {
+    await server.stop()
+    await smtp.stop()
+  }
+})

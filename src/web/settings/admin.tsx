@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Copy, KeyRound, Plus, RotateCw, UserPlus } from 'lucide-react'
-import type { AgentTokenInfo, PublicActor } from '../../shared/contracts'
+import type { AccessRequest, AgentTokenInfo, PublicActor } from '../../shared/contracts'
 import { client } from '../api'
 import { useAuth } from '../auth'
 import { ClientSessions } from '../components/ClientSessions'
@@ -118,6 +118,39 @@ function Invites() {
           </tbody>
         </Table>
       )}
+    </section>
+  )
+}
+
+function AccessRequests() {
+  const qc = useQueryClient()
+  const requests = useQuery({ queryKey: ['access-requests'], queryFn: client.accessRequests.list, refetchInterval: 10_000 })
+  const decide = useMutation({
+    mutationFn: ({ id, decision }: { id: string; decision: 'approved' | 'rejected' }) => client.accessRequests.decide(id, decision),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['access-requests'] }),
+  })
+  function actions(request: AccessRequest) {
+    if (request.status !== 'pending') return formatDate(request.decidedAt!)
+    return <div className="resource-actions">
+      <Button size="sm" variant="primary" disabled={decide.isPending} onClick={() => decide.mutate({ id: request.id, decision: 'approved' })} aria-label={`Approve ${request.email}`}>Approve</Button>
+      <Button size="sm" variant="ghost" disabled={decide.isPending} onClick={() => decide.mutate({ id: request.id, decision: 'rejected' })} aria-label={`Decline ${request.email}`}>Decline</Button>
+    </div>
+  }
+  return (
+    <section className="resource-panel" aria-labelledby="access-requests-heading">
+      <SectionHeader title={<span id="access-requests-heading">Access requests</span>} level={3} />
+      {(requests.error || decide.error) && <FieldMessage tone="error">{errorText(decide.error ?? requests.error)}</FieldMessage>}
+      {decide.isSuccess && <p role="status">Decision saved.</p>}
+      {requests.isLoading ? <Skeleton lines={2} /> : requests.data?.items.length ? (
+        <Table caption="Server access requests">
+          <thead><tr><th scope="col">Name</th><th scope="col">Verified email</th><th scope="col">Status</th><th scope="col">Decision</th></tr></thead>
+          <tbody>{requests.data.items.map((request) => (
+            <tr key={request.id}>
+              <td>{request.displayName}</td><td>{request.email}</td><td>{request.status}</td><td>{actions(request)}</td>
+            </tr>
+          ))}</tbody>
+        </Table>
+      ) : <EmptyState title="No access requests" />}
     </section>
   )
 }
@@ -279,6 +312,7 @@ export function AdminSection() {
     <div className="settings-stack">
       <Banner tone="info">Only you, as the workspace owner, can see this section.</Banner>
       <Invites />
+      <AccessRequests />
       <Agents />
       <ClientSessions title="Desktop and CLI sessions" />
     </div>

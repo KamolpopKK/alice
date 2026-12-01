@@ -744,6 +744,25 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE invites ADD COLUMN email TEXT;
     `,
   },
+  {
+    version: 23,
+    name: 'server_access_requests',
+    sql: `
+      CREATE TABLE access_requests (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        email TEXT NOT NULL,
+        email_key TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('pending', 'approved', 'rejected')),
+        created_at TEXT NOT NULL,
+        decided_by TEXT REFERENCES actors(id),
+        decided_at TEXT
+      ) STRICT;
+      CREATE UNIQUE INDEX access_requests_pending ON access_requests(workspace_id, email_key) WHERE status = 'pending';
+      CREATE INDEX access_requests_email ON access_requests(workspace_id, email_key, created_at DESC);
+    `,
+  },
 ]
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version

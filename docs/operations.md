@@ -55,6 +55,10 @@ Set a recipient address when you create the invitation. Alice checks that the ve
 matches it before creating the member account. The member can return by choosing **Sign in with
 email** and requesting a new code.
 
+People with the server URL can choose **Request access** and verify their email before submitting.
+Review requests under **Settings → Administration**. An applicant can check their own request
+status and enters Alice after the Owner approves it.
+
 `compose.yaml` also reads these from `.env`:
 
 | Variable | Default | Notes |

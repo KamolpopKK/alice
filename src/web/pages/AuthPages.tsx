@@ -1,6 +1,6 @@
 import { markWhatsNewSeen } from '../whats-new'
-import { useState, type FormEvent } from 'react'
-import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { useId, useState, type FormEvent } from 'react'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { client } from '../api'
 import { useAuth } from '../auth'
@@ -113,6 +113,68 @@ export function LoginPage() {
         </button>
       </form>}
       {emailAuth && <button type="button" onClick={() => setVerifyEmail(!verifyEmail)}>{verifyEmail ? 'Sign in with username' : 'Sign in with email'}</button>}
+      {emailAuth && <Link to="/join" state={location.state}>Request access</Link>}
+    </AuthCard>
+  )
+}
+
+export function JoinPage() {
+  const { refresh, emailAuth } = useAuth()
+  const location = useLocation()
+  const navigate = useNavigate()
+  const instance = useId()
+  const [verification, setVerification] = useState(0)
+  const [verified, setVerified] = useState(false)
+  const [displayName, setDisplayName] = useState('')
+  const status = useQuery({
+    queryKey: ['join-request', instance, verification],
+    queryFn: () => client.auth.joinRequest(),
+    enabled: verified,
+    retry: false,
+    refetchInterval: (query) => query.state.data?.request?.status === 'pending' ? 5_000 : false,
+  })
+  const request = useSubmit(() => client.auth.submitJoinRequest(displayName), async () => { await status.refetch() })
+  const signIn = useSubmit(() => client.auth.joinSession(), async () => {
+    markWhatsNewSeen()
+    await refresh()
+    navigate(safeReturnPath(location.state), { replace: true })
+  })
+  const state = status.data?.request?.status
+  return (
+    <AuthCard title="Request access" voice="invite">
+      {!verified ? (
+        emailAuth ? <EmailVerificationForm purpose="join" onVerified={() => {
+          setVerification((value) => value + 1)
+          setVerified(true)
+        }} /> : <p role="status">Email verification is unavailable. Contact the server administrator.</p>
+      ) : status.isPending ? (
+        <p role="status">Checking your request…</p>
+      ) : status.error ? (
+        <div className="stack">
+          <ErrorMessage error={status.error} />
+          <button type="button" onClick={() => setVerified(false)}>Verify email again</button>
+        </div>
+      ) : state === 'pending' ? (
+        <div className="stack">
+          <p role="status">Your request is waiting for the server administrator.</p>
+          <button type="button" onClick={() => { void status.refetch() }}>Check status</button>
+        </div>
+      ) : state === 'rejected' ? (
+        <p role="status">Your request was declined. Contact the server administrator if you need access.</p>
+      ) : state === 'approved' ? (
+        <form onSubmit={signIn.submit} className="stack">
+          <p role="status">Your request was approved.</p>
+          <ErrorMessage error={signIn.error} />
+          <button className="primary" type="submit" disabled={signIn.busy}>Enter Alice</button>
+        </form>
+      ) : (
+        <form onSubmit={request.submit} className="stack">
+          <TextInput label="Display name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} maxLength={80} required autoFocus />
+          <ErrorMessage error={request.error} />
+          <button className="primary" type="submit" disabled={request.busy}>Send request</button>
+        </form>
+      )}
+      <Link to="/login" state={location.state}>Back to sign in</Link>
     </AuthCard>
   )
 }

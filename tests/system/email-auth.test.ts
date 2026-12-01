@@ -7,11 +7,13 @@ import { startSmtp } from '../helpers/smtp'
 
 describe('email OTP', () => {
   let app: RunningApp
+  let owner: HttpClient
   let smtp: Awaited<ReturnType<typeof startSmtp>>
 
   beforeAll(async () => {
     smtp = await startSmtp()
     app = await startApp({ env: smtp.env })
+    owner = await bootstrapOwner(app)
   })
   afterAll(async () => {
     await app?.stop()
@@ -83,7 +85,6 @@ describe('email OTP', () => {
   })
 
   it('binds invitations to verified recipients and lets them return with an OTP', async () => {
-    const owner = await bootstrapOwner(app)
     const invite = await owner.post<{ url: string }>('/api/invites', { email: 'invited@example.test' })
     expect(invite.status).toBe(201)
     const token = new URL(invite.body.url).pathname.split('/').at(-1)!
@@ -120,5 +121,46 @@ describe('email OTP', () => {
     const unknown = await issue('no-membership@example.test', 'sign-in')
     expect((await unknown.client.post('/api/auth/email/verify', { code: unknown.code })).status).toBe(200)
     expect((await unknown.client.post('/api/auth/email/session')).status).toBe(403)
+  })
+
+  it('limits request access to the verified applicant and lets the Owner decide once', async () => {
+    const pending = await issue('pending@example.test')
+    const rejected = await issue('declined@example.test')
+    for (const proof of [pending, rejected]) {
+      expect((await proof.client.post('/api/auth/email/verify', { code: proof.code })).status).toBe(200)
+    }
+    const input = { displayName: 'Requesting Member' }
+    const first = await Promise.all([
+      pending.client.post<{ request: { id: string } }>('/api/auth/join/request', input),
+      pending.client.post<{ request: { id: string } }>('/api/auth/join/request', input),
+    ])
+    const id = first[0].body.request.id
+    expect(first[1].body.request.id).toBe(id)
+    expect((await rejected.client.get('/api/auth/join/request')).body).toEqual({ request: null })
+    expect((await pending.client.get('/api/tasks')).status).toBe(401)
+    expect((await pending.client.get('/api/documents')).status).toBe(401)
+    expect((await pending.client.get('/api/access-requests')).status).toBe(401)
+    expect((await pending.client.post('/api/auth/join/session')).status).toBe(403)
+    const decline = await rejected.client.post<{ request: { id: string } }>('/api/auth/join/request', { displayName: 'Declined Applicant' })
+    expect((await owner.post(`/api/access-requests/${decline.body.request.id}`, { decision: 'rejected' })).body).toMatchObject({
+      request: { status: 'rejected', decidedBy: expect.any(String), decidedAt: expect.any(String) },
+    })
+    expect((await rejected.client.post('/api/auth/join/session')).status).toBe(403)
+    const decisions = await Promise.all([
+      owner.post(`/api/access-requests/${id}`, { decision: 'approved' }),
+      owner.post(`/api/access-requests/${id}`, { decision: 'approved' }),
+    ])
+    for (const d of decisions) expect(d.body).toMatchObject({ request: { status: 'approved' } })
+    expect((await pending.client.get('/api/auth/join/request')).body).toMatchObject({ request: { status: 'approved' } })
+    expect((await pending.client.post('/api/auth/join/session')).status).toBe(200)
+    expect((await pending.client.get('/api/auth/me')).body).toMatchObject({ actor: input })
+    const otherServer = await startApp({ env: smtp.env })
+    try {
+      const foreignClient = new HttpClient(otherServer.url)
+      foreignClient.cookie = pending.client.cookie
+      expect((await foreignClient.get('/api/auth/me')).status).toBe(401)
+    } finally {
+      await otherServer.stop()
+    }
   })
 })
