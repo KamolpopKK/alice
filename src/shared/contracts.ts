@@ -19,10 +19,53 @@ export const bootstrapInput = z.object({
   password: passwordSchema,
 })
 export const loginInput = z.object({ username: z.string().trim().min(1).max(64), password: z.string().min(1).max(256) })
+export const emailAddress = z.string().trim().max(254).pipe(z.email())
+export const EMAIL_AUTH_PURPOSES = ['sign-in', 'join', 'bootstrap', 'migrate', 'device', 'recovery'] as const
+export type EmailAuthPurpose = (typeof EMAIL_AUTH_PURPOSES)[number]
+export const bootstrapTokenInput = z.object({ bootstrapToken: z.string().min(1).max(512) })
+export const startEmailAuthInput = z.object({ email: emailAddress, purpose: z.enum(EMAIL_AUTH_PURPOSES), bootstrapToken: bootstrapTokenInput.shape.bootstrapToken.optional() })
+export const verifyEmailAuthInput = z.object({ code: z.string().regex(/^\d{8}$/) })
+/** `forgetBrowser`: the Owner also stops trusting this browser (next sign-in needs email + passkey). */
+export const logoutInput = z.object({ forgetBrowser: z.boolean().optional() }).optional()
+export const createAccessRequestInput = z.object({ displayName: displayNameSchema })
+export const decideAccessRequestInput = z.object({ decision: z.enum(['approved', 'rejected']) })
+export interface AccessRequest {
+  id: string
+  email: string
+  displayName: string
+  status: 'pending' | 'approved' | 'rejected'
+  createdAt: string
+  decidedAt: string | null
+  decidedBy: string | null
+}
+export const passkeyNameInput = z.object({ name: z.string().trim().min(1).max(80) })
+export const verifiedBootstrapInput = bootstrapTokenInput.extend({ displayName: displayNameSchema })
+export const startAccountMigrationInput = z.object({ email: emailAddress, password: z.string().min(1).max(256) })
+export const ownerRecoveryInput = z.object({ recoveryToken: z.string().min(1).max(512) })
+export const passkeyResponseInput = z.object({
+  credential: z.looseObject({ id: z.string().min(1).max(1024), response: z.record(z.string(), z.unknown()) }),
+})
+/** A browser the Owner signs in to with a passkey alone; `current` marks the browser asking. */
+export interface TrustedBrowserInfo {
+  id: string
+  label: string
+  createdAt: string
+  lastUsedAt: string
+  current: boolean
+}
+
+export interface PasskeyInfo {
+  id: string
+  name: string
+  createdAt: string
+  lastUsedAt: string | null
+}
 export const createInviteInput = z.object({
   note: z.string().trim().max(200).default(''),
   expiresInHours: z.number().int().min(1).max(24 * 30).default(72),
+  email: emailAddress.optional(),
 })
+export const acceptVerifiedInviteInput = z.object({ token: z.string().min(1).max(512), displayName: displayNameSchema })
 export const acceptInviteInput = z.object({
   token: z.string().min(1).max(512),
   username: usernameSchema,
@@ -34,6 +77,7 @@ export const createAgentInput = z.object({ displayName: displayNameSchema, token
 export const issueTokenInput = z.object({ name: tokenNameSchema })
 
 export interface PublicActor {
+  emailVerified?: boolean
   id: string
   kind: ActorKind
   displayName: string
@@ -53,6 +97,7 @@ export interface AgentTokenInfo {
 }
 
 export interface InviteInfo {
+  email?: string
   id: string
   note: string
   createdAt: string

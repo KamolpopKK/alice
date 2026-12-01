@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type * as z from 'zod'
 import type { AgentTokenInfo, InviteInfo, PublicActor } from '../../shared/contracts'
-import type { acceptInviteInput, bootstrapInput, createAgentInput, createInviteInput, loginInput } from '../../shared/contracts'
+import type { acceptInviteInput, acceptVerifiedInviteInput, bootstrapInput, createAgentInput, createInviteInput, loginInput } from '../../shared/contracts'
 import { AliceError } from '../../shared/errors'
 import type { AppContext } from '../context'
 import {
@@ -19,6 +19,9 @@ import {
 import { newId, nowIso, randomBase32 } from '../ids'
 import { mutate, type Mutation } from './activity'
 import { type Actor, findActorRow, getPublicActor, requireOwner, toActor } from './actors'
+import { consumeEmailProof, emailAuthAvailable, verifiedEmail, verifiedEmailKey } from './email-auth'
+import { finishRegistration, storePasskey } from './passkeys'
+import { isTrustActive, trustOwnerBrowser, type BrowserContext } from './trusted-browsers'
 
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000
 const LAST_SEEN_RESOLUTION_MS = 5 * 60 * 1000
@@ -28,6 +31,26 @@ const BOOTSTRAP_FILE = 'bootstrap-token'
 
 export function isBootstrapped(ctx: AppContext): boolean {
   return !!ctx.db.prepare('SELECT 1 FROM actors WHERE workspace_id = ? AND is_owner = 1').get(ctx.workspaceId)
+}
+
+export function usesVerifiedMembership(ctx: AppContext): boolean {
+  return ctx.config.requireVerifiedBootstrap || emailAuthAvailable(ctx) || !!ctx.db.prepare(
+    'SELECT 1 FROM human_credentials c JOIN actors a ON c.actor_id = a.id WHERE a.workspace_id = ? AND c.email_verified_at IS NOT NULL LIMIT 1',
+  ).get(ctx.workspaceId)
+}
+
+export function hasVerifiedOwner(ctx: AppContext): boolean {
+  return !!ctx.db.prepare(`SELECT 1 FROM human_credentials c JOIN actors a ON a.id = c.actor_id
+     WHERE a.workspace_id = ? AND a.is_owner = 1 AND c.email_verified_at IS NOT NULL`).get(ctx.workspaceId)
+}
+
+export function admissionOpen(ctx: AppContext): boolean {
+  return !ctx.config.pauseAccountEnrollment && emailAuthAvailable(ctx) &&
+    (!ctx.config.requireVerifiedBootstrap || hasVerifiedOwner(ctx))
+}
+
+export function requireOpenAdmission(ctx: AppContext): void {
+  if (!admissionOpen(ctx)) throw new AliceError('INVALID_STATE', 'Joining is unavailable. Contact the server administrator.')
 }
 
 function bootstrapFile(ctx: AppContext): string {
@@ -79,18 +102,24 @@ function insertHuman(m: Mutation, input: { username: string; displayName: string
   return id
 }
 
-export async function bootstrapOwner(ctx: AppContext, input: z.infer<typeof bootstrapInput>): Promise<PublicActor> {
-  if (isBootstrapped(ctx)) throw new AliceError('INVALID_STATE', 'This installation already has an owner')
-  const expected = expectedBootstrapToken(ctx)
-  if (!expected || !safeEqual(sha256(input.bootstrapToken), sha256(expected))) {
-    throw new AliceError('UNAUTHENTICATED', 'The bootstrap token is not valid')
+export function addVerifiedHuman(m: Mutation, input: { email: string; emailKey: string; displayName: string; isOwner?: boolean }): string {
+  if (m.db.prepare('SELECT 1 FROM human_credentials WHERE email_key = ?').get(input.emailKey)) {
+    throw new AliceError('CONFLICT', 'That email is already linked to an account')
   }
+  const id = newId('usr')
+  m.db.prepare('INSERT INTO actors (id, workspace_id, kind, display_name, is_owner, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(id, m.workspaceId, 'human', input.displayName, input.isOwner ? 1 : 0, m.now, m.now)
+  m.db.prepare('INSERT INTO human_credentials (actor_id, username, password_hash, updated_at, email, email_key, email_verified_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(id, id, '', m.now, input.email, input.emailKey, m.now)
+  return id
+}
+
+export async function bootstrapOwner(ctx: AppContext, input: z.infer<typeof bootstrapInput>): Promise<PublicActor> {
+  if (ctx.config.requireVerifiedBootstrap) throw new AliceError('INVALID_STATE', 'Set up email verification and a passkey to create the Owner account.')
+  requireBootstrapToken(ctx, input.bootstrapToken)
   const passwordHash = await hashPassword(input.password)
   const { value: id } = mutate(ctx, null, (m) => {
-    // ตรวจซ้ำใน transaction กัน bootstrap พร้อมกันสองครั้ง
-    if (m.db.prepare('SELECT 1 FROM actors WHERE workspace_id = ? AND is_owner = 1').get(m.workspaceId)) {
-      throw new AliceError('INVALID_STATE', 'This installation already has an owner')
-    }
+    requireBootstrapToken(ctx, input.bootstrapToken)
     const ownerId = insertHuman(m, { username: input.username, displayName: input.displayName, passwordHash, isOwner: true })
     m.record({ verb: 'workspace.bootstrapped', resource: { type: 'actor', id: ownerId }, data: { displayName: input.displayName } })
     return ownerId
@@ -99,54 +128,123 @@ export async function bootstrapOwner(ctx: AppContext, input: z.infer<typeof boot
   return getPublicActor(ctx.db, id)
 }
 
+export function requireBootstrapToken(ctx: AppContext, token: string): void {
+  if (isBootstrapped(ctx)) throw new AliceError('INVALID_STATE', 'This installation already has an owner')
+  const expected = expectedBootstrapToken(ctx)
+  if (!expected || !safeEqual(sha256(token), sha256(expected))) {
+    throw new AliceError('UNAUTHENTICATED', 'The bootstrap token is not valid')
+  }
+}
+
+export function finishVerifiedBootstrap(ctx: AppContext, input: { bootstrapToken: string; displayName: string }, emailToken: string | undefined, registration: Awaited<ReturnType<typeof finishRegistration>>, browser: BrowserContext = {}) {
+  const { value } = mutate(ctx, null, (m) => {
+    requireBootstrapToken(ctx, input.bootstrapToken)
+    const proof = verifiedEmail(ctx, emailToken, 'bootstrap')
+    const id = addVerifiedHuman(m, { ...proof, displayName: input.displayName, isOwner: true })
+    storePasskey(m, id, 'Primary passkey', registration)
+    consumeEmailProof(ctx, proof.proofId)
+    m.record({ verb: 'workspace.bootstrapped', resource: { type: 'actor', id } }, id)
+    return { actor: getPublicActor(ctx.db, id), session: issueOwnerSession(ctx, m, id, browser) }
+  })
+  fs.rmSync(bootstrapFile(ctx), { force: true })
+  return value
+}
+
 // ---------- Sessions ----------
 
 export interface IssuedSession {
   token: string
   csrfToken: string
   expiresAt: string
+  /** Trusted-browser token the browser must keep (Owner sessions on a trusted browser). */
+  trustToken?: string
 }
 
-export function createSession(ctx: AppContext, actorId: string): IssuedSession {
+export type WebAuthMethod = 'legacy' | 'email' | 'passkey' | 'email-passkey'
+
+/**
+ * Issues a web session. A verified Owner needs email + passkey, or a passkey on a browser it already
+ * trusts (`trustedBrowserId`); the session is then bound to that trust and ends when it is revoked.
+ */
+export function createSession(ctx: AppContext, actorId: string, method: WebAuthMethod = 'legacy', trustedBrowserId: string | null = null): IssuedSession {
+  const actor = findActorRow(ctx.db, actorId)
+  if (actor?.is_owner && actor.email_verified_at && method !== 'email-passkey' && !(method === 'passkey' && trustedBrowserId)) {
+    throw new AliceError('FORBIDDEN', 'Owner sign-in requires email verification and a passkey.')
+  }
   const token = generateSecret(SESSION_PREFIX, 48)
   const csrfToken = randomBase32(32)
   const now = new Date()
   const expiresAt = new Date(now.getTime() + SESSION_TTL_MS).toISOString()
   ctx.db
-    .prepare('INSERT INTO sessions (id, token_hash, actor_id, csrf_token, created_at, last_seen_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(newId('ses'), sha256(token), actorId, csrfToken, now.toISOString(), now.toISOString(), expiresAt)
+    .prepare('INSERT INTO sessions (id, token_hash, actor_id, csrf_token, created_at, last_seen_at, expires_at, auth_method, trusted_browser_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(newId('ses'), sha256(token), actorId, csrfToken, now.toISOString(), now.toISOString(), expiresAt, method, trustedBrowserId)
   return { token, csrfToken, expiresAt }
+}
+
+/** Owner session after email + passkey: trusts (or re-trusts) this browser and binds the session to it. */
+export function issueOwnerSession(ctx: AppContext, m: Mutation, actorId: string, browser: BrowserContext): IssuedSession {
+  const trust = trustOwnerBrowser(m, actorId, browser)
+  return { ...createSession(ctx, actorId, 'email-passkey', trust.id), trustToken: trust.token }
 }
 
 export interface ResolvedSession {
   sessionId: string
   actor: Actor
   csrfToken: string
+  method: WebAuthMethod
 }
 
 export function resolveSession(ctx: AppContext, token: string): ResolvedSession | null {
   if (!token.startsWith(SESSION_PREFIX)) return null
   const row = ctx.db
-    .prepare('SELECT id, actor_id, csrf_token, last_seen_at, expires_at, revoked_at FROM sessions WHERE token_hash = ?')
-    .get(sha256(token)) as { id: string; actor_id: string; csrf_token: string; last_seen_at: string; expires_at: string; revoked_at: string | null } | undefined
+    .prepare('SELECT id, actor_id, csrf_token, last_seen_at, expires_at, revoked_at, auth_method, trusted_browser_id FROM sessions WHERE token_hash = ?')
+    .get(sha256(token)) as { id: string; actor_id: string; csrf_token: string; last_seen_at: string; expires_at: string; revoked_at: string | null; auth_method: WebAuthMethod; trusted_browser_id: string | null } | undefined
   if (!row || row.revoked_at || Date.parse(row.expires_at) <= Date.now()) return null
   const actorRow = findActorRow(ctx.db, row.actor_id)
   if (!actorRow || actorRow.deactivated_at || actorRow.workspace_id !== ctx.workspaceId) return null
+  if (actorRow.is_owner && actorRow.email_verified_at) {
+    // Owner: session ที่ผูกกับ browser ที่เชื่อถือต้องยังไม่ถูกถอน; session สองขั้นแบบเก่า (ก่อนอัปเกรด) ใช้ได้จนหมดอายุ
+    if (row.trusted_browser_id) {
+      if (!['passkey', 'email-passkey'].includes(row.auth_method) || !isTrustActive(ctx.db, row.trusted_browser_id, row.actor_id)) return null
+    } else if (row.auth_method !== 'email-passkey') return null
+  }
   if (Date.now() - Date.parse(row.last_seen_at) > LAST_SEEN_RESOLUTION_MS) {
     ctx.db.prepare('UPDATE sessions SET last_seen_at = ? WHERE id = ?').run(nowIso(), row.id)
   }
-  return { sessionId: row.id, actor: toActor(actorRow), csrfToken: row.csrf_token }
+  return { sessionId: row.id, actor: toActor(actorRow), csrfToken: row.csrf_token, method: row.auth_method }
 }
 
 export function revokeSession(ctx: AppContext, sessionId: string): void {
   ctx.db.prepare('UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL').run(nowIso(), sessionId)
 }
 
+export function revokeHumanSessions(m: Mutation, actorId: string, reason: string): void {
+  m.db.prepare('UPDATE sessions SET revoked_at = ? WHERE actor_id = ? AND revoked_at IS NULL').run(m.now, actorId)
+  m.db.prepare('UPDATE client_sessions SET revoked_at = ?, revoke_reason = ?, access_hash = NULL WHERE actor_id = ? AND workspace_id = ? AND revoked_at IS NULL')
+    .run(m.now, reason, actorId, m.workspaceId)
+  m.db.prepare("UPDATE device_authorizations SET status = 'denied', decided_at = ? WHERE actor_id = ? AND workspace_id = ? AND status IN ('pending', 'approved')")
+    .run(m.now, actorId, m.workspaceId)
+}
+
+export function revokeMemberAccess(ctx: AppContext, owner: Actor, memberId: string): PublicActor {
+  requireOwner(owner)
+  mutate(ctx, owner, (m) => {
+    const member = findActorRow(ctx.db, memberId)
+    if (!member || member.workspace_id !== m.workspaceId || member.kind !== 'human') throw new AliceError('NOT_FOUND', 'Member not found.')
+    if (member.is_owner) throw new AliceError('FORBIDDEN', 'The Owner account cannot be removed.')
+    if (member.deactivated_at) return
+    m.db.prepare('UPDATE actors SET deactivated_at = ?, updated_at = ? WHERE id = ?').run(m.now, m.now, memberId)
+    revokeHumanSessions(m, memberId, 'member_access_revoked')
+    m.record({ verb: 'member.access_revoked', resource: { type: 'actor', id: memberId } })
+  })
+  return getPublicActor(ctx.db, memberId)
+}
+
 export async function login(ctx: AppContext, input: z.infer<typeof loginInput>): Promise<{ actor: PublicActor; session: IssuedSession }> {
   const row = ctx.db
     .prepare(
       `SELECT c.actor_id, c.password_hash, a.deactivated_at FROM human_credentials c JOIN actors a ON a.id = c.actor_id
-       WHERE c.username = ? AND a.workspace_id = ?`,
+       WHERE c.username = ? AND a.workspace_id = ? AND c.email_verified_at IS NULL`,
     )
     .get(input.username.trim().toLowerCase(), ctx.workspaceId) as { actor_id: string; password_hash: string; deactivated_at: string | null } | undefined
   const ok = await verifyPassword(input.password, row?.password_hash ?? (await dummyPasswordHash()))
@@ -163,22 +261,24 @@ interface InviteRow {
   expires_at: string
   used_at: string | null
   revoked_at: string | null
+  email: string | null
 }
 
 function toInviteInfo(row: InviteRow): InviteInfo {
   const status = row.revoked_at ? 'revoked' : row.used_at ? 'used' : Date.parse(row.expires_at) <= Date.now() ? 'expired' : 'pending'
-  return { id: row.id, note: row.note, createdAt: row.created_at, expiresAt: row.expires_at, usedAt: row.used_at, revokedAt: row.revoked_at, status }
+  return { id: row.id, note: row.note, createdAt: row.created_at, expiresAt: row.expires_at, usedAt: row.used_at, revokedAt: row.revoked_at, status, ...(row.email ? { email: row.email } : {}) }
 }
 
 export function createInvite(ctx: AppContext, actor: Actor, input: z.infer<typeof createInviteInput>): { invite: InviteInfo; url: string; activityId: string | null } {
   requireOwner(actor)
+  if (usesVerifiedMembership(ctx)) requireOpenAdmission(ctx)
   const token = generateSecret(INVITE_PREFIX, 40)
   const { value, activityId } = mutate(ctx, actor, (m) => {
     const id = newId('inv')
     const expiresAt = new Date(Date.now() + input.expiresInHours * 3600 * 1000).toISOString()
     m.db
-      .prepare('INSERT INTO invites (id, workspace_id, token_hash, note, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(id, m.workspaceId, sha256(token), input.note, actor.id, m.now, expiresAt)
+      .prepare('INSERT INTO invites (id, workspace_id, token_hash, note, created_by, created_at, expires_at, email) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, m.workspaceId, sha256(token), input.note, actor.id, m.now, expiresAt, input.email ?? null)
     m.record({ verb: 'invite.created', resource: { type: 'invite', id }, data: { expiresAt, note: input.note } })
     return id
   })
@@ -209,16 +309,18 @@ export function revokeInvite(ctx: AppContext, actor: Actor, inviteId: string): I
 const INVALID_INVITE = 'This invite link is invalid, expired, or has already been used'
 
 export function checkInvite(ctx: AppContext, token: string): boolean {
-  const row = ctx.db.prepare('SELECT * FROM invites WHERE token_hash = ?').get(sha256(token)) as InviteRow | undefined
+  const row = ctx.db.prepare('SELECT * FROM invites WHERE workspace_id = ? AND token_hash = ?').get(ctx.workspaceId, sha256(token)) as InviteRow | undefined
   return !!row && toInviteInfo(row).status === 'pending'
 }
 
 export async function acceptInvite(ctx: AppContext, input: z.infer<typeof acceptInviteInput>): Promise<{ actor: PublicActor; session: IssuedSession }> {
+  if (ctx.config.pauseAccountEnrollment) throw new AliceError('INVALID_STATE', 'Joining is unavailable. Contact the server administrator.')
+  if (usesVerifiedMembership(ctx)) throw new AliceError('UNAUTHENTICATED', 'Verify your email before accepting this invitation')
   if (!checkInvite(ctx, input.token)) throw new AliceError('UNAUTHENTICATED', INVALID_INVITE)
   const passwordHash = await hashPassword(input.password)
   const { value: actorId } = mutate(ctx, null, (m) => {
-    const row = m.db.prepare('SELECT * FROM invites WHERE token_hash = ?').get(sha256(input.token)) as InviteRow | undefined
-    if (!row || toInviteInfo(row).status !== 'pending') throw new AliceError('UNAUTHENTICATED', INVALID_INVITE)
+    const row = m.db.prepare('SELECT * FROM invites WHERE workspace_id = ? AND token_hash = ?').get(m.workspaceId, sha256(input.token)) as InviteRow | undefined
+    if (!row || row.email || toInviteInfo(row).status !== 'pending' || usesVerifiedMembership(ctx)) throw new AliceError('UNAUTHENTICATED', INVALID_INVITE)
     const id = insertHuman(m, { username: input.username, displayName: input.displayName, passwordHash, isOwner: false })
     // single-use: UPDATE แบบมีเงื่อนไข — ถ้ามีคนใช้ไปก่อนจะได้ changes = 0 และ rollback ทั้งหมด
     const used = m.db.prepare('UPDATE invites SET used_at = ?, used_by = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL').run(m.now, id, row.id)
@@ -233,6 +335,50 @@ export async function acceptInvite(ctx: AppContext, input: z.infer<typeof accept
     return id
   })
   return { actor: getPublicActor(ctx.db, actorId), session: createSession(ctx, actorId) }
+}
+
+export function acceptVerifiedInvite(ctx: AppContext, input: z.infer<typeof acceptVerifiedInviteInput>, proofToken: string | undefined) {
+  requireOpenAdmission(ctx)
+  const { value } = mutate(ctx, null, (m) => {
+    const proof = verifiedEmail(ctx, proofToken, 'join')
+    const row = m.db.prepare('SELECT * FROM invites WHERE workspace_id = ? AND token_hash = ?').get(m.workspaceId, sha256(input.token)) as InviteRow | undefined
+    if (!row || toInviteInfo(row).status !== 'pending' || (row.email && verifiedEmailKey(row.email) !== proof.emailKey)) {
+      throw new AliceError('UNAUTHENTICATED', INVALID_INVITE)
+    }
+    const id = addVerifiedHuman(m, { ...proof, displayName: input.displayName })
+    m.db.prepare('UPDATE invites SET used_at = ?, used_by = ? WHERE id = ?').run(m.now, id, row.id)
+    consumeEmailProof(ctx, proof.proofId)
+    m.record({ verb: 'invite.accepted', resource: { type: 'actor', id }, data: { inviteId: row.id, displayName: input.displayName } }, id)
+    m.invalidate({ type: 'actor', id })
+    return { actor: getPublicActor(ctx.db, id), session: createSession(ctx, id, 'email') }
+  })
+  return value
+}
+
+export function findVerifiedHuman(ctx: AppContext, emailKey: string): Actor | null {
+  const row = ctx.db.prepare(
+    'SELECT c.actor_id FROM human_credentials c JOIN actors a ON a.id = c.actor_id WHERE a.workspace_id = ? AND c.email_verified_at IS NOT NULL AND c.email_key = ? AND a.deactivated_at IS NULL',
+  ).get(ctx.workspaceId, emailKey) as { actor_id: string } | undefined
+  const actor = row && findActorRow(ctx.db, row.actor_id)
+  return actor ? toActor(actor) : null
+}
+
+export function verifiedOwnerEmail(ctx: AppContext, proofToken: string | undefined, purpose: 'sign-in' | 'device' | 'recovery') {
+  const proof = verifiedEmail(ctx, proofToken, purpose)
+  const actor = findVerifiedHuman(ctx, proof.emailKey)
+  if (!actor?.isOwner) throw new AliceError('FORBIDDEN', 'The verified email must belong to the Owner account.')
+  return { proof, actor }
+}
+
+export function signInVerifiedMember(ctx: AppContext, proofToken: string | undefined) {
+  return ctx.db.transaction(() => {
+    const proof = verifiedEmail(ctx, proofToken, 'sign-in')
+    const actor = findVerifiedHuman(ctx, proof.emailKey)
+    if (!actor) throw new AliceError('FORBIDDEN', 'This account cannot sign in with email alone.')
+    if (actor.isOwner) return { passkeyRequired: true as const }
+    consumeEmailProof(ctx, proof.proofId)
+    return { actor: getPublicActor(ctx.db, actor.id), session: createSession(ctx, actor.id, 'email') }
+  })()
 }
 
 // ---------- Agents and tokens ----------

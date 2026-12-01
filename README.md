@@ -260,14 +260,10 @@ Needs Docker with Compose. You need two files, not the source code:
 mkdir alice && cd alice
 curl -fsSLO https://raw.githubusercontent.com/KamolpopKK/alice/main/compose.yaml
 curl -fsSL https://raw.githubusercontent.com/KamolpopKK/alice/main/.env.example -o .env
-docker compose up -d
 ```
 
-Open <http://localhost:8080/setup> and create the owner account with the bootstrap token from
-`docker compose exec alice cat /data/bootstrap-token`. Then invite teammates from **Admin**.
-
-**Then put it on your domain with HTTPS**, which Desktop and the CLI need to sign in. Point the domain's
-DNS at the server, open ports 80 and 443, and set these in `.env`:
+Set up **HTTPS and SMTP before creating the Owner account**. For the bundled Caddy proxy, point the
+domain's DNS at the server, open ports 80 and 443, and set these in `.env`:
 
 ```bash
 ALICE_DOMAIN=alice.example.com
@@ -275,9 +271,14 @@ ALICE_PUBLIC_URL=https://alice.example.com
 ALICE_TRUST_PROXY=true
 ```
 
+Set `ALICE_SMTP_URL`, `ALICE_SMTP_FROM` and `ALICE_EMAIL_OTP_SECRET` as described in [Operations](docs/operations.md#configuration).
+
 ```bash
 docker compose --profile https up -d
 ```
+
+Open `/setup` on your HTTPS domain. Enter the bootstrap token from the server, verify the Owner’s
+email and create a passkey. Then invite teammates from **Settings → Administration**.
 
 The bundled Caddy proxy gets and renews the certificate. The image is
 `ghcr.io/kamolpopkk/alice` (amd64 and arm64); `ALICE_VERSION` in `.env` pins the version. More:
@@ -297,6 +298,11 @@ Use the web app at your team's address, or install **Alice Desktop** from the
 Add your team's server address in Desktop and click **Sign in with browser**. The Windows installer is not
 code-signed yet, so SmartScreen may say *Windows protected your PC*: click **More info**, then
 **Run anyway**.
+
+Open a team invitation or choose **Request access** on the server's sign-in page. Verify your email
+first. An invitation grants access after verification, and a request waits for the Owner's decision.
+Once admitted, use an emailed code or add a passkey in **Settings → Devices & Sessions**.
+Owners use both methods when they sign in.
 
 **`alice` command and AI agents:** open your team's Alice and go to **Agents**. It shows the install
 commands for the CLI, the agent skills and MCP, with your server's address filled in, and a prompt you

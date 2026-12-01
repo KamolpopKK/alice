@@ -35,4 +35,19 @@ describe('loadConfig', () => {
   it('rejects a public URL with a path', () => {
     expect(() => loadConfig({ ALICE_PUBLIC_URL: 'https://example.com/alice' })).toThrow(/origin/)
   })
+
+  it('requires HTTPS and complete SMTP configuration without disclosing SMTP credentials', () => {
+    const env = {
+      NODE_ENV: 'production',
+      ALICE_PUBLIC_URL: 'https://alice.example.test',
+      ALICE_SMTP_URL: 'smtps://mail.example.test',
+      ALICE_SMTP_FROM: 'alice@example.test',
+      ALICE_EMAIL_OTP_SECRET: 'synthetic-email-otp-key-for-tests-only',
+    }
+    expect(loadConfig(env).emailAuth?.smtpUrl.hostname).toBe('mail.example.test')
+    expect(() => loadConfig({ ...env, ALICE_PUBLIC_URL: 'http://localhost' })).toThrow(/https/)
+    expect(() => loadConfig({ ...env, ALICE_SMTP_FROM: undefined })).toThrow(/ALICE_SMTP_FROM/)
+    expect(() => loadConfig({ ...env, ALICE_SMTP_URL: 'smtps://u:synthetic-secret@mail.example.test/?debug=true' }))
+      .toThrow(/^Invalid configuration:\n {2}- ALICE_SMTP_URL must be an smtp:\/\/ or smtps:\/\/ URL without a path, query, or fragment$/)
+  })
 })

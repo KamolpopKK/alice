@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startApp, type RunningApp } from '../helpers/app'
 import { HttpClient, agentClient, bootstrapOwner, createAgent, deviceLogin, inviteHuman } from '../helpers/client'
 import { activityFor, inspectDb } from '../helpers/db'
-import { openClientEvents } from '../helpers/sse'
+import { openClientEvents, openStream } from '../helpers/sse'
 
 const V1 = '/client/v1'
 const META = { clientKind: 'desktop', clientName: 'Alice Desktop', deviceName: 'Mia’s MacBook', clientVersion: '0.2.0' }
@@ -24,6 +24,35 @@ describe('device authorization and client sessions', () => {
   })
   afterAll(async () => {
     await app?.stop()
+  })
+
+  it('revokes web and native access together, including an approved device awaiting exchange', async () => {
+    const subject = await inviteHuman(owner, 'revoked-member')
+    const me = await subject.get<{ actor: Contract.PublicActor }>(`${V1}/auth/me`)
+    const connected = await deviceLogin(app, subject)
+    const pending = await new HttpClient(app.url).post<Contract.DeviceAuthorization>(`${V1}/device/authorize`, META)
+    expect((await subject.post(`${V1}/device/approve`, { userCode: pending.body.userCode })).status).toBe(200)
+    const web = await openStream(subject, '/api/events')
+    const client = await openClientEvents(connected.client)
+    try {
+      const path = `${V1}/members/${me.body.actor.id}/revoke`
+      expect((await subject.post(path)).status).toBe(403)
+      expect((await owner.post(path)).status).toBe(200)
+      await web.waitFor((event) => event.event === 'unauthorized')
+      await client.waitFor((event) => event.event === 'unauthorized')
+      expect((await subject.get('/api/auth/me')).status).toBe(401)
+      expect((await connected.client.get(`${V1}/auth/me`)).status).toBe(401)
+      expect((await new HttpClient(app.url).post(`${V1}/auth/refresh`, { refreshToken: connected.refreshToken })).status).toBe(401)
+      expect((await new HttpClient(app.url).post(`${V1}/device/token`, { deviceCode: pending.body.deviceCode })).status).toBe(403)
+      expect((await owner.post(path)).status).toBe(200)
+      expect((await member.get(`${V1}/auth/me`)).status).toBe(200)
+      const audit = activityFor(app, me.body.actor.id).filter((event) => event.verb === 'member.access_revoked')
+      expect(audit).toHaveLength(1)
+      expect(audit[0].actor_id).toBe((await owner.get<{ actor: Contract.PublicActor }>(`${V1}/auth/me`)).body.actor.id)
+    } finally {
+      web.close()
+      client.close()
+    }
   })
 
   it('starts a flow without revealing user or workspace data', async () => {

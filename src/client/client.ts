@@ -4,14 +4,17 @@ import type { DocumentBacklink, DocumentTopicMembership, listDocumentBacklinksIn
 import type { TopicDocumentPage, listTopicDocumentsInput, putTopicDocumentInput } from '../shared/contracts'
 import type { KnowledgeTopic, KnowledgeTopicResult, TopicMutationInput, createKnowledgeTopicInput, updateKnowledgeTopicInput, listKnowledgeTopicsInput } from '../shared/contracts'
 import * as z from 'zod'
+import type { AuthenticationResponseJSON, PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON, RegistrationResponseJSON } from '@simplewebauthn/browser'
 import type { SavedView, createSavedViewInput } from '../shared/saved-views'
 import type {
   ActivityEvent,
+  AccessRequest,
   ApprovalRequest,
   ClientCredentials,
   ClientSessionInfo,
   DeviceAuthorization,
   DeviceRequestInfo,
+  EmailAuthPurpose,
   deviceAuthorizeInput,
   AgentTokenInfo,
   Comment,
@@ -23,6 +26,8 @@ import type {
   InviteInfo,
   ListTasksInput,
   Page,
+  PasskeyInfo,
+  TrustedBrowserInfo,
   Milestone,
   Project,
   ProjectMember,
@@ -35,6 +40,7 @@ import type {
   TaskRelations,
   TaskStatus,
   acceptInviteInput,
+  acceptVerifiedInviteInput,
   bootstrapInput,
   createInviteInput,
   createDocumentInput,
@@ -88,6 +94,8 @@ export type CompletionResult = TaskResult & { comment: Comment | null }
 export type IssuedToken = { agent: PublicActor; token: AgentTokenInfo; plaintextToken: string; activityId: string | null }
 export type AgentRow = PublicActor & { tokens: AgentTokenInfo[] }
 export type SignedIn = { actor: PublicActor; csrfToken: string | null }
+/** An Owner on an untrusted browser continues with an email code to `email` (masked). */
+export type OwnerEmailStep = { next: 'owner-email'; email: string }
 export type Board = { columns: Record<TaskStatus, Page<Task>> }
 export type TaskFilter = Partial<{ [K in keyof ListTasksInput]: ListTasksInput[K] }>
 
@@ -194,11 +202,46 @@ export class AliceClient {
   }
 
   readonly auth = {
-    state: () => this.get<{ bootstrapped: boolean }>('/auth/state'),
+    state: () => this.get<{ bootstrapped: boolean; emailAuth?: boolean; verifiedMembership?: boolean; passkeys?: boolean; verifiedBootstrap?: boolean; admissionOpen?: boolean; legacyPassword?: boolean }>('/auth/state'),
     me: () => this.get<{ actor: PublicActor; csrfToken: string | null; via?: string }>('/auth/me'),
     login: (input: In<typeof loginInput>) => this.call<SignedIn>('POST', '/auth/login', { body: input }),
     bootstrap: (input: In<typeof bootstrapInput>) => this.call<SignedIn>('POST', '/auth/bootstrap', { body: input }),
-    logout: () => this.call<{ ok: true }>('POST', '/auth/logout', { body: {} }),
+    logout: (options: { forgetBrowser?: boolean } = {}) => this.call<{ ok: true }>('POST', '/auth/logout', { body: options }),
+    startEmail: (input: { email: string; purpose: EmailAuthPurpose; bootstrapToken?: string }) =>
+      this.call<{ sent: true }>('POST', '/auth/email/start', { body: input }),
+    verifyEmail: (code: string) => this.call<{ verified: true }>('POST', '/auth/email/verify', { body: { code } }),
+    emailSession: () => this.call<SignedIn | { passkeyRequired: true }>('POST', '/auth/email/session', { body: {} }),
+    joinRequest: () => this.get<{ request: AccessRequest | null }>('/auth/join/request'),
+    submitJoinRequest: (displayName: string) => this.call<{ request: AccessRequest }>('POST', '/auth/join/request', { body: { displayName } }),
+    joinSession: () => this.call<SignedIn>('POST', '/auth/join/session', { body: {} }),
+    passkeySignInOptions: () => this.call<PublicKeyCredentialRequestOptionsJSON>('POST', '/auth/passkey/sign-in/options', { body: {} }),
+    verifyPasskeySignIn: (credential: AuthenticationResponseJSON) =>
+      this.call<SignedIn | OwnerEmailStep>('POST', '/auth/passkey/sign-in/verify', { body: { credential } }),
+    ownerStepStart: () => this.call<{ sent: true }>('POST', '/auth/owner/step/email/start', { body: {} }),
+    ownerStepVerify: (code: string) => this.call<SignedIn>('POST', '/auth/owner/step/email/verify', { body: { code } }),
+    ownerPasskeyOptions: () => this.call<PublicKeyCredentialRequestOptionsJSON>('POST', '/auth/passkey/owner/options', { body: {} }),
+    verifyOwnerPasskey: (credential: AuthenticationResponseJSON) => this.call<SignedIn>('POST', '/auth/passkey/owner/verify', { body: { credential } }),
+    bootstrapPasskeyOptions: (bootstrapToken: string) =>
+      this.call<PublicKeyCredentialCreationOptionsJSON>('POST', '/auth/bootstrap/passkey/options', { body: { bootstrapToken } }),
+    bootstrapVerified: (bootstrapToken: string, displayName: string, credential: RegistrationResponseJSON) =>
+      this.call<SignedIn>('POST', '/auth/bootstrap/passkey/verify', { body: { bootstrapToken, displayName, credential } }),
+    startMigration: (email: string, password: string) => this.call<{ sent: true }>('POST', '/auth/migrate/start', { body: { email, password } }),
+    finishMigration: () => this.call<SignedIn>('POST', '/auth/migrate/complete', { body: {} }),
+    migrationPasskeyOptions: () => this.call<PublicKeyCredentialCreationOptionsJSON>('POST', '/auth/migrate/passkey/options', { body: {} }),
+    finishOwnerMigration: (credential: RegistrationResponseJSON) =>
+      this.call<SignedIn>('POST', '/auth/migrate/passkey/verify', { body: { credential } }),
+    startOwnerRecovery: (recoveryToken: string) => this.call<{ sent: true }>('POST', '/auth/recovery/start', { body: { recoveryToken } }),
+    recoveryPasskeyOptions: (recoveryToken: string) =>
+      this.call<PublicKeyCredentialCreationOptionsJSON>('POST', '/auth/recovery/passkey/options', { body: { recoveryToken } }),
+    recoverOwner: (recoveryToken: string, credential: RegistrationResponseJSON) =>
+      this.call<{ recovered: true }>('POST', '/auth/recovery/passkey/verify', { body: { recoveryToken, credential } }),
+    passkeyRegistrationOptions: () => this.call<PublicKeyCredentialCreationOptionsJSON>('POST', '/auth/passkey/register/options', { body: {} }),
+    registerPasskey: (name: string, credential: RegistrationResponseJSON) =>
+      this.call<{ passkey: PasskeyInfo }>('POST', '/auth/passkey/register/verify', { body: { credential, name } }),
+    passkeys: () => this.get<{ items: PasskeyInfo[] }>('/auth/passkeys'),
+    trustedBrowsers: () => this.get<{ items: TrustedBrowserInfo[] }>('/auth/trusted-browsers'),
+    removeTrustedBrowser: (id: string) => this.call<void>('DELETE', `/auth/trusted-browsers/${enc(id)}`),
+    revokePasskey: (id: string) => this.call<void>('DELETE', `/auth/passkeys/${enc(id)}`),
     /** Rotates a native client's refresh credential. */
     refresh: (refreshToken: string) => this.call<ClientCredentials>('POST', '/auth/refresh', { body: { refreshToken } }),
     /** Revokes a session using only its refresh credential (always succeeds; reveals nothing). */
@@ -211,7 +254,17 @@ export class AliceClient {
     token: (deviceCode: string) => this.call<ClientCredentials>('POST', '/device/token', { body: { deviceCode } }),
     lookup: (userCode: string) => this.call<{ request: DeviceRequestInfo }>('POST', '/device/lookup', { body: { userCode } }).then((r) => r.request),
     approve: (userCode: string) => this.call<{ session: ClientSessionInfo }>('POST', '/device/approve', { body: { userCode } }).then((r) => r.session),
+    ownerPasskeyOptions: (userCode: string) =>
+      this.call<PublicKeyCredentialRequestOptionsJSON>('POST', '/device/owner-passkey/options', { body: { userCode } }),
+    approveOwner: (userCode: string, credential: AuthenticationResponseJSON) =>
+      this.call<{ session: ClientSessionInfo }>('POST', '/device/owner-passkey/approve', { body: { userCode, credential } }).then((r) => r.session),
     deny: (userCode: string) => this.call<{ denied: true }>('POST', '/device/deny', { body: { userCode } }),
+  }
+
+  readonly accessRequests = {
+    list: () => this.get<{ items: AccessRequest[] }>('/access-requests'),
+    decide: (id: string, decision: 'approved' | 'rejected') =>
+      this.call<{ request: AccessRequest }>('POST', `/access-requests/${enc(id)}`, { body: { decision } }),
   }
 
   readonly clientSessions = {
@@ -226,10 +279,12 @@ export class AliceClient {
     revoke: (id: string) => this.call<{ invite: InviteInfo }>('POST', `/invites/${enc(id)}/revoke`, { body: {} }),
     check: (token: string) => this.call<{ valid: boolean }>('POST', '/invites/check', { body: { token } }),
     accept: (input: In<typeof acceptInviteInput>) => this.call<SignedIn>('POST', '/invites/accept', { body: input }),
+    acceptVerified: (input: In<typeof acceptVerifiedInviteInput>) => this.call<SignedIn>('POST', '/invites/accept-verified', { body: input }),
   }
 
   readonly actors = {
     list: () => this.get<{ items: PublicActor[] }>('/actors').then((r) => r.items),
+    revokeMember: (id: string) => this.call<{ actor: PublicActor }>('POST', `/members/${enc(id)}/revoke`, { body: {} }),
   }
 
   readonly agents = {

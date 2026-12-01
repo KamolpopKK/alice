@@ -710,6 +710,143 @@ export const MIGRATIONS: Migration[] = [
       ) STRICT;
     `,
   },
+  {
+    version: 21,
+    name: 'email_auth_challenges',
+    sql: `
+      CREATE TABLE email_auth_challenges (
+        token_hash TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        email TEXT NOT NULL,
+        email_key TEXT NOT NULL,
+        ip_hash TEXT NOT NULL,
+        purpose TEXT NOT NULL,
+        code_hash TEXT,
+        issued_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        verified_at INTEGER,
+        consumed_at INTEGER
+      ) STRICT;
+      CREATE INDEX email_auth_email_window ON email_auth_challenges(workspace_id, email_key, issued_at);
+      CREATE INDEX email_auth_ip_window ON email_auth_challenges(workspace_id, ip_hash, issued_at);
+      CREATE INDEX email_auth_expiry ON email_auth_challenges(expires_at);
+    `,
+  },
+  {
+    version: 22,
+    name: 'verified_human_email',
+    sql: `
+      ALTER TABLE human_credentials ADD COLUMN email TEXT;
+      ALTER TABLE human_credentials ADD COLUMN email_key TEXT;
+      ALTER TABLE human_credentials ADD COLUMN email_verified_at TEXT;
+      CREATE UNIQUE INDEX human_credentials_email ON human_credentials(email_key) WHERE email_key IS NOT NULL;
+      ALTER TABLE invites ADD COLUMN email TEXT;
+    `,
+  },
+  {
+    version: 23,
+    name: 'server_access_requests',
+    sql: `
+      CREATE TABLE access_requests (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        email TEXT NOT NULL,
+        email_key TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('pending', 'approved', 'rejected')),
+        created_at TEXT NOT NULL,
+        decided_by TEXT REFERENCES actors(id),
+        decided_at TEXT
+      ) STRICT;
+      CREATE UNIQUE INDEX access_requests_pending ON access_requests(workspace_id, email_key) WHERE status = 'pending';
+      CREATE INDEX access_requests_email ON access_requests(workspace_id, email_key, created_at DESC);
+    `,
+  },
+  {
+    version: 24,
+    name: 'human_passkeys',
+    sql: `
+      CREATE TABLE human_passkeys (
+        id TEXT PRIMARY KEY,
+        actor_id TEXT NOT NULL REFERENCES actors(id),
+        user_handle TEXT NOT NULL,
+        public_key BLOB NOT NULL,
+        counter INTEGER NOT NULL,
+        transports TEXT NOT NULL,
+        name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        last_used_at TEXT,
+        revoked_at TEXT
+      ) STRICT;
+      CREATE INDEX human_passkeys_actor ON human_passkeys(actor_id);
+      CREATE TABLE webauthn_challenges (
+        token_hash TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        flow TEXT NOT NULL,
+        binding TEXT,
+        actor_id TEXT,
+        user_handle TEXT,
+        challenge TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX webauthn_challenges_expiry ON webauthn_challenges(expires_at);
+    `,
+  },
+  {
+    version: 25,
+    name: 'web_session_auth_method',
+    sql: `
+      ALTER TABLE sessions ADD COLUMN auth_method TEXT NOT NULL DEFAULT 'legacy'
+        CHECK(auth_method IN ('legacy', 'email', 'passkey', 'email-passkey'));
+    `,
+  },
+  {
+    version: 26,
+    name: 'device_session_owner_assurance',
+    sql: `
+      ALTER TABLE client_sessions ADD COLUMN owner_verified INTEGER NOT NULL DEFAULT 0 CHECK(owner_verified IN (0, 1));
+    `,
+  },
+  {
+    version: 27,
+    name: 'email_challenge_binding',
+    sql: `ALTER TABLE email_auth_challenges ADD COLUMN binding TEXT;`,
+  },
+  {
+    version: 28,
+    name: 'owner_recovery',
+    sql: `
+      CREATE TABLE owner_recovery (
+        workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id),
+        actor_id TEXT NOT NULL REFERENCES actors(id),
+        token_hash TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        used_at TEXT
+      ) STRICT;
+    `,
+  },
+  {
+    version: 29,
+    name: 'owner_trusted_browsers',
+    sql: `
+      -- browser ที่ Owner ผ่านอีเมล + passkey แล้ว: ครั้งต่อไปใช้ passkey อย่างเดียวได้จนกว่าจะถอน
+      CREATE TABLE owner_trusted_browsers (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        actor_id TEXT NOT NULL REFERENCES actors(id),
+        token_hash TEXT NOT NULL UNIQUE,
+        label TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        last_used_at TEXT NOT NULL,
+        revoked_at TEXT,
+        revoke_reason TEXT CHECK(revoke_reason IN ('forgotten', 'revoked', 'owner_recovered', 'email_changed'))
+      ) STRICT;
+      CREATE INDEX owner_trusted_browsers_actor ON owner_trusted_browsers(actor_id, revoked_at);
+      ALTER TABLE sessions ADD COLUMN trusted_browser_id TEXT REFERENCES owner_trusted_browsers(id);
+      CREATE INDEX sessions_trusted_browser ON sessions(trusted_browser_id);
+    `,
+  },
 ]
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version

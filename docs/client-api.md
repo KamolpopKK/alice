@@ -44,13 +44,20 @@ that keeps `minimum` unchanged does not require any client update.
 
 Agent tokens (`alice_at_…`) are refused on the Client API with `401 UNAUTHENTICATED`. Agents use MCP.
 
+In the browser, an approved member signs in with an emailed code or a passkey. New Owner sessions
+require both. The browser handles the Owner's additional verification when linking a new device.
+Native clients continue to call the same device authorization, token exchange and refresh endpoints.
+A membership revocation ends active browser and native sessions and prevents pending approvals
+from being exchanged.
+
 ## Resources
 
 All routes are below `/client/v1`. Bodies and queries use the shared zod schemas.
 
 | Area | Routes |
 |---|---|
-| Auth | `GET /auth/state`, `POST /auth/bootstrap`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` |
+| Auth | `GET /auth/state`, `POST /auth/bootstrap`, `POST /auth/login`, `POST /auth/logout` (`{ forgetBrowser?: boolean }`), `GET /auth/me` |
+| Owner sign-in (web) | `POST /auth/passkey/sign-in/verify` returns `{ actor, csrfToken }`, or `{ next: "owner-email", email }` for an Owner on a browser that is not trusted; then `POST /auth/owner/step/email/start` and `POST /auth/owner/step/email/verify { code }`. Owner only: `GET /auth/trusted-browsers`, `DELETE /auth/trusted-browsers/:id`. See [operations.md](operations.md#owner-sign-in-and-trusted-browsers) |
 | Invites (owner) | `GET/POST /invites`, `POST /invites/:id/revoke`, `POST /invites/check`, `POST /invites/accept` |
 | Actors and agents | `GET /actors`; owner only: `GET/POST /agents`, `POST /agents/:id/tokens`, `POST /agents/:id/deactivate`, `POST /agent-tokens/:id/rotate`, `POST /agent-tokens/:id/revoke` |
 | Projects | `GET/POST /projects`, `GET/PATCH /projects/:id`, `POST /projects/:id/archive`, `POST /projects/:id/restore` |

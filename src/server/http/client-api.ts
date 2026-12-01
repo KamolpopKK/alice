@@ -295,13 +295,23 @@ export function registerLegacyEvents(app: FastifyInstance, ctx: AppContext): voi
     })
     res.write('retry: 3000\n\n')
     res.write('event: ready\ndata: {}\n\n')
+    const stillAuthorized = req.auth?.revalidate ?? (() => true)
+    const deny = () => {
+      res.write('event: unauthorized\ndata: {"code":"UNAUTHENTICATED","message":"Session is no longer valid"}\n\n')
+      close()
+      res.end()
+    }
     const send = (event: InvalidationEvent) => {
+      if (!stillAuthorized()) return deny()
       // event ส่วนตัวไม่อยู่ใน resources จึงไม่มีอะไรให้ส่งใน stream เดิม
       if (event.resources.length === 0) return
       res.write(`event: invalidate\ndata: ${JSON.stringify({ activityId: event.activityId, resources: event.resources })}\n\n`)
     }
     const unsubscribe = ctx.bus.subscribe(send)
-    const heartbeat = setInterval(() => res.write(': keep-alive\n\n'), HEARTBEAT_MS)
+    const heartbeat = setInterval(() => {
+      if (!stillAuthorized()) return deny()
+      res.write(': keep-alive\n\n')
+    }, HEARTBEAT_MS)
     const close = () => {
       clearInterval(heartbeat)
       unsubscribe()

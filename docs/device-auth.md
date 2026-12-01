@@ -4,6 +4,11 @@ Alice Desktop and the `alice` CLI never ask for your Alice password. They sign i
 client shows a short code, you approve it in the web dashboard where you are already signed in, and the
 client receives its own session.
 
+The browser uses the selected server's account and membership. Complete any invitation or
+membership approval before approving the device. Members can sign in with an emailed code or a
+registered passkey. Owners who have migrated to the new sign-in methods use both on a new browser
+and a passkey alone on a trusted browser (see [operations.md](operations.md#owner-sign-in-and-trusted-browsers)).
+
 ## Flow
 
 1. The client calls `POST /client/v1/device/authorize` with `{ clientKind: "desktop" | "cli", clientName, deviceName, clientVersion }`.
@@ -16,6 +21,10 @@ client receives its own session.
 3. In the browser you sign in normally if you are not already signed in. You then see the requesting
    application, its version, the device name and the code, and choose **Approve** or **Deny**. Only a
    signed-in human using the web session can approve. An Agent token or another Desktop/CLI session cannot.
+   An Owner who uses email and passkeys verifies a fresh email code and passkey for each new device
+   (**Verify Owner email**, then **Approve with passkey**), even on a trusted browser: trust only
+   skips the email step for web sign-in.
+   Refreshing an existing device session keeps the original approval.
 4. The client polls `POST /client/v1/device/token` with `{ deviceCode }`:
 
 | Response | Meaning |
@@ -58,6 +67,9 @@ recorded in the activity log as performed by you.
 
 A revoked session is rejected immediately. API calls return `401`, and an open `/client/v1/events` stream
 receives `event: unauthorized` and closes. Other sessions of the same person are not affected.
+
+If the Owner removes a member from the server, all of that member’s sessions end and any
+unexchanged device approval stops working. Their past work stays attributed to them.
 
 ## Rate limits and logs
 

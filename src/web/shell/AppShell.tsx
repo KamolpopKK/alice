@@ -254,7 +254,11 @@ function AccountMenu({ compact }: { compact?: boolean }) {
   const local = useLocalWorkspace()
   const items: MenuItem[] = [{ kind: 'label', label: me.displayName }]
   items.push({ kind: 'label', label: 'Help' }, { label: 'Take the tour', icon: Compass, onSelect: openTour })
-  if (!local) items.push({ kind: 'separator' }, { label: 'Sign out', icon: LogOut, onSelect: () => void guarded('sign out', signOut) })
+  if (!local) items.push({ kind: 'separator' }, { label: 'Sign out', icon: LogOut, onSelect: () => void guarded('sign out', () => signOut()) })
+  // Owner บนเว็บ: ออกจากระบบและเลิกจำ browser นี้ (ครั้งหน้าต้องใช้อีเมล + passkey)
+  if (!local && !isDesktop && me.isOwner) {
+    items.push({ label: 'Sign out and forget this browser', icon: LogOut, onSelect: () => void guarded('sign out', () => signOut({ forgetBrowser: true })) })
+  }
   return (
     <Menu
       trigger={

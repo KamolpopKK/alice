@@ -11,6 +11,7 @@ import { isDesktop } from '../platform'
 import { useShellWorkspace } from '../shell/workspace'
 import { Badge, Banner, Button, Icon, LinkButton, SectionHeader, SegmentedControl, Skeleton, useTheme, type ThemePreference } from '../ui'
 import { useLocalWorkspace } from '../workspace-mode'
+import { Passkeys, TrustedBrowsers } from './passkeys'
 
 const AdminSection = lazy(() => import('./admin').then((m) => ({ default: m.AdminSection })))
 // เฉพาะ Alice Desktop: โหลดแยก เว็บไม่ต้องโหลดโค้ดฝั่ง native
@@ -126,16 +127,19 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function General() {
-  const { actor } = useAuth()
+  const { actor, emailAuth } = useAuth()
   const ws = useShellWorkspace()
   return (
     <dl className="settings-facts">
       <Row label="Name">{actor?.displayName}</Row>
-      {actor?.username && <Row label="Username">{actor.username}</Row>}
+      {actor?.username && !actor.emailVerified && <Row label="Username">{actor.username}</Row>}
       <Row label="Role">{actor?.isOwner ? 'Workspace owner' : 'Member'}</Row>
       <Row label="Workspace">
         {ws.name} <Badge>{ws.kind === 'local' ? 'Local' : 'Remote'}</Badge>
       </Row>
+      {!isDesktop && ws.kind !== 'local' && emailAuth && actor && !actor.emailVerified && (
+        <Row label="Sign-in method"><Link to="/account/migrate">Update sign-in method</Link></Row>
+      )}
     </dl>
   )
 }
@@ -200,6 +204,7 @@ function AgentsAndCli() {
 }
 
 function Devices() {
+  const { actor, passkeys } = useAuth()
   return (
     <div className="settings-stack">
       <p>Alice Desktop and the Alice CLI sign in through this browser. Approve a code they show, or end a session you no longer use.</p>
@@ -209,6 +214,8 @@ function Devices() {
         </LinkButton>
       </div>
       <ClientSessions title="Your signed-in devices" />
+      {!isDesktop && passkeys && actor?.emailVerified && <Passkeys />}
+      {!isDesktop && passkeys && actor?.isOwner && actor.emailVerified && <TrustedBrowsers />}
     </div>
   )
 }

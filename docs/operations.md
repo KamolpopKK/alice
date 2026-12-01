@@ -9,12 +9,14 @@ All commands below run with the same environment as the server. In Compose, pref
 
 ## First-time setup
 
-1. Start Alice and open `ALICE_PUBLIC_URL/setup`.
+1. Configure HTTPS and SMTP, then start Alice and open `ALICE_PUBLIC_URL/setup`.
 2. Enter the bootstrap token: the value of `ALICE_BOOTSTRAP_TOKEN`, or, if unset, the contents of
    `<data dir>/bootstrap-token` (written with mode `0600`; inside Docker:
    `docker compose exec alice cat /data/bootstrap-token`). The file is deleted once the owner exists.
-3. Create the owner account. Bootstrap can only happen once.
-4. From **Admin**, create one-time invite links for teammates (no email server needed) and create
+3. Verify the Owner’s email with the emailed code and create a passkey. Bootstrap can only happen
+   once. The browser used for setup becomes a trusted browser for the Owner (see
+   [Owner sign-in and trusted browsers](#owner-sign-in-and-trusted-browsers)).
+4. From **Admin**, create one-time invite links for teammates and create
    agent identities. Each agent token is shown exactly once; only its hash is stored. Tokens can be
    rotated or revoked at any time, and their last-used time is shown.
 
@@ -33,6 +35,10 @@ maintenance operations.
 | `ALICE_ALLOW_INSECURE_HTTP` | `false` | Permit a plain-http public URL in production on a private network. |
 | `ALICE_LOG_LEVEL` | `info` | Secrets are redacted from logs. |
 | `ALICE_AUTH_RATE_LIMIT` | `20` | Sign-in/bootstrap/invite attempts per IP per minute. |
+| `ALICE_SMTP_URL` | — | SMTP connection URL for emailed verification codes. Use `smtps://` for implicit TLS or `smtp://` with required STARTTLS. |
+| `ALICE_SMTP_FROM` | — | Sender address for verification emails. |
+| `ALICE_EMAIL_OTP_SECRET` | — | Random server secret of at least 32 characters. Rotation invalidates outstanding codes. |
+| `ALICE_PAUSE_ACCOUNT_ENROLLMENT` | `false` | Pause invitations, new membership approvals and account migration while keeping existing sign-in methods available. |
 | `ALICE_MCP_RATE_LIMIT` | `600` | MCP requests per token per minute. |
 | `ALICE_CLIENT_RATE_LIMIT` | `1200` | Client API requests per session (Web, Desktop, CLI) per minute. |
 | `ALICE_DEVICE_RATE_LIMIT` | `60` | Device sign-in requests, polls and code checks per address per minute. |
@@ -42,6 +48,89 @@ maintenance operations.
 
 Invalid security-sensitive configuration stops startup with a message naming the variable (values are
 never printed).
+
+Configure the three email settings together. Production email verification requires an HTTPS
+public origin. Codes are valid for 10 minutes and can be tried five times. Keep SMTP credentials
+and the verification secret outside source control.
+
+When email verification is enabled, a person redeeming an invitation verifies their email first.
+Set a recipient address when you create the invitation. Alice checks that the verified address
+matches it before creating the member account. The member can return by choosing **Sign in with
+email** and requesting a new code.
+
+People with the server URL can choose **Request access** and verify their email before submitting.
+Review requests under **Settings → Administration**. An applicant can check their own request
+status and enters Alice after the Owner approves it.
+The Owner can revoke a member’s access under **Settings → Administration → Members**. That
+ends their web, Desktop and CLI sessions and keeps their prior work and activity history.
+
+Verified members can add passkeys under **Settings → Devices & Sessions** in a browser. Passkeys
+are tied to the server's public hostname. A member with a registered passkey can sign in when
+verification email delivery is unavailable.
+
+On an existing installation, the Owner signs in with the old account and opens
+**Settings → General → Update sign-in method**. Confirm the current password, verify the email
+and create a passkey before opening enrollment. Other existing members can migrate individually
+from the same settings page. A successful migration preserves the account ID and history,
+ends its old sessions, and turns off password sign-in for that account.
+
+### Owner sign-in and trusted browsers
+
+The Sign in page leads with **Sign in with a passkey**; **Use an email code instead** stays available.
+
+- **New browser:** after the passkey, the same card continues to **Confirm your email — Step 2 of 2**.
+  Alice sends a code to the Owner’s stored address (shown masked, for example `o•••@example.com`).
+  Entering it signs the Owner in and makes this browser a trusted browser.
+- **Trusted browser:** a passkey alone signs the Owner in. No email is sent, so this also works while
+  email delivery is down. Trust belongs to the Owner account and the browser, not to one passkey: a
+  synced passkey on another device still asks for an email code there once.
+- **Sign out** keeps the browser trusted. **Sign out and forget this browser** (account menu, Owner
+  only) also removes the trust, so the next sign-in there needs email + passkey.
+- **Settings → Devices & Sessions → Trusted browsers** lists each trusted browser (browser and
+  system, when it was trusted, last used, and **This browser**). **Remove** asks for confirmation and
+  takes effect at once: sessions on that browser end at their next request. Removing this browser
+  signs you out and forgets it. Removals appear in activity.
+- Trust is stored server-side as a hash of a random value in an HttpOnly cookie. It has no time
+  limit while in use; a browser unused for 400 days forgets it (the browser’s cookie limit), and
+  clearing site data or using a private window counts as a new browser. A trust cookie copied to
+  another server or account does not skip the email step.
+- Alice removes **all** of the Owner’s trusted browsers and their sessions when Owner recovery
+  completes and when the Owner’s email address is changed. An expired or abandoned recovery keeps
+  them. The Owner cannot remove their last passkey, so recovery is the only way to lose every
+  passkey.
+- Approving Alice Desktop or the CLI still needs an email code and a passkey for each request, even
+  from a trusted browser (see [device-auth.md](device-auth.md)).
+
+**Troubleshooting: “My passkey works but I am asked for an email code.”** This browser is not
+trusted yet or no longer: it is new, its site data was cleared, it was unused for 400 days, it was
+removed under **Trusted browsers** or with **Sign out and forget this browser**, or Owner recovery or
+an email change cleared all trust. Complete the email step once to trust it again. If the code does
+not arrive, the email step shows a retry message; a browser that is still trusted can sign in with
+the passkey meanwhile.
+
+### Recover Owner access
+
+If every Owner passkey is lost, stop the server and run `alice-server owner-recovery` using the
+same environment and data directory. The command reports the location of a private token file.
+Restart the server, open `/owner-recovery` on its HTTPS domain (**Recover Owner access** on the
+Sign in page), and enter the token within 30 minutes. The code goes to the existing Owner email.
+After you verify it and create a replacement passkey, Alice revokes the old passkeys, every session
+and every trusted browser. Sign in again with the new passkey and confirm your email once more.
+
+To cancel an unfinished recovery, stop the server and run `alice-server owner-recovery --cancel`.
+Email delivery must be available to complete recovery.
+
+In Compose, use the same data volume for the command and for the restarted server:
+
+```bash
+docker compose stop alice
+docker compose run --rm alice alice-server owner-recovery
+docker compose start alice
+```
+
+Have the operator read the token file from the server and deliver it to the Owner privately.
+Store an independent backup passkey under **Settings → Devices & Sessions** so the Owner can
+replace a lost primary passkey without taking the server offline.
 
 `compose.yaml` also reads these from `.env`:
 
@@ -169,6 +258,7 @@ Server lifecycle and database operations belong to `alice-server`:
 |---|---|
 | `alice-server serve` | Run the web, Client API and MCP server |
 | `alice-server migrate` | Apply pending migrations and exit |
+| `alice-server owner-recovery [--cancel]` | Open or cancel Owner recovery from the stopped server |
 | `alice-server version [--json]` | Server version, Client API range, MCP contract and schema version |
 | `alice-server backup` / `restore` / `export` / `purge` | See the sections below |
 
@@ -206,7 +296,24 @@ pre-migration backup before opening a Local workspace. Server operators should t
 in step 1. A failed migration is transactional and can be retried; do not run an older build against the
 newer schema.
 
+**Authentication rollout.** Back up and rehearse restore on a stopped disposable instance before
+opening enrollment. Use a stable HTTPS hostname and configure SMTP before attempting Owner
+migration. Confirm the Owner can receive a code and complete a fresh sign-in with their passkey. Existing
+Owner sessions keep working after the upgrade; no browser is trusted until the Owner’s next
+email + passkey sign-in, after which that browser needs only the passkey.
+Then test a new member invitation or access request and the account migration path. If SMTP is
+failing, members with an existing passkey can continue to sign in, and so can the Owner on a
+trusted browser. New applicants, and the Owner on a browser that is not trusted, must wait until
+email delivery is restored.
+
+Set `ALICE_PAUSE_ACCOUNT_ENROLLMENT=true` and restart to pause new admissions and account migration
+while investigating an issue. Existing accounts continue to use their current sign-in methods.
+
 ## Rollback
+
+For authentication rollout issues, pause enrollment first and fix forward on the current schema.
+Restoring a pre-upgrade backup returns the database to that snapshot. Assess any work written
+after the snapshot before choosing a restore.
 
 Migrations are forward-only. To roll back, set `ALICE_VERSION` back to the previous version and restore
 the backup taken in step 1 of the upgrade:

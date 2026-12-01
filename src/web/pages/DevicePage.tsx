@@ -7,19 +7,32 @@ import { formatDate } from '../components/ui'
 import { errorText } from '../tasks/TaskDetail'
 import { Banner, Button, FieldMessage, Skeleton, TextField } from '../ui'
 import { ClientSessions } from '../components/ClientSessions'
+import { useAuth } from '../auth'
+import { EmailVerificationForm } from './AuthPages'
+import { authErrorMessage, PasskeysUnsupportedError } from '../auth-ui/authErrors'
 
 const KIND_LABEL = { desktop: 'Alice Desktop', cli: 'Alice CLI' } as const
 
 /** Browser side of the device flow: a signed-in human confirms the code shown by Desktop or CLI. */
 export function DevicePage() {
+  const { actor } = useAuth()
+  const ownerNeedsProof = actor?.isOwner && actor.emailVerified
   const [params, setParams] = useSearchParams()
   const code = params.get('code') ?? ''
   const [typed, setTyped] = useState(code)
+  const [verifyOwnerFor, setVerifyOwnerFor] = useState<string | null>(null)
+  const [verifiedOwnerFor, setVerifiedOwnerFor] = useState<string | null>(null)
   const [decision, setDecision] = useState<{ kind: 'approved'; session: ClientSessionInfo } | { kind: 'denied' } | null>(null)
   const qc = useQueryClient()
   const lookup = useQuery({ queryKey: ['device-request', code], queryFn: () => client.device.lookup(code), enabled: code !== '' && decision === null, retry: false })
   const approve = useMutation({
-    mutationFn: () => client.device.approve(code),
+    mutationFn: async () => {
+      if (!ownerNeedsProof) return client.device.approve(code)
+      const { startAuthentication, browserSupportsWebAuthn } = await import('@simplewebauthn/browser')
+      if (!browserSupportsWebAuthn()) throw new PasskeysUnsupportedError()
+      const optionsJSON = await client.device.ownerPasskeyOptions(code)
+      return client.device.approveOwner(code, await startAuthentication({ optionsJSON }))
+    },
     onSuccess: (session) => {
       setDecision({ kind: 'approved', session })
       void qc.invalidateQueries({ queryKey: ['client-sessions'] })
@@ -85,15 +98,30 @@ export function DevicePage() {
             <dd>{formatDate(lookup.data.expiresAt)}</dd>
           </dl>
           <Banner tone="warning">Only approve if you started this sign-in yourself and the code matches the one on your device.</Banner>
+          {ownerNeedsProof && verifyOwnerFor === code && (
+            <p className="ui-text-muted device-step" role="status">
+              {verifiedOwnerFor === code ? 'Step 2 of 2 · Approve with your passkey.' : 'Step 1 of 2 · Confirm your Owner email for this approval.'}
+            </p>
+          )}
+          {ownerNeedsProof && verifyOwnerFor === code && verifiedOwnerFor !== code && (
+            <EmailVerificationForm key={code} purpose="device" onVerified={() => setVerifiedOwnerFor(code)} />
+          )}
           <div className="resource-actions">
-            <Button variant="primary" loading={approve.isPending} disabled={deny.isPending} onClick={() => approve.mutate()}>
-              Approve
-            </Button>
+            {!ownerNeedsProof || verifiedOwnerFor === code ? (
+              <Button variant="primary" loading={approve.isPending} disabled={deny.isPending} onClick={() => approve.mutate()}>
+                {ownerNeedsProof ? 'Approve with passkey' : 'Approve'}
+              </Button>
+            ) : verifyOwnerFor !== code && <Button variant="primary" onClick={() => setVerifyOwnerFor(code)}>Verify Owner email</Button>}
             <Button loading={deny.isPending} disabled={approve.isPending} onClick={() => deny.mutate()}>
               Deny
             </Button>
           </div>
-          {(approve.error || deny.error) && <FieldMessage tone="error">{errorText(approve.error ?? deny.error)}</FieldMessage>}
+          {approve.error != null && <FieldMessage tone="error">{authErrorMessage(approve.error, ownerNeedsProof ? 'passkey-approve' : 'form')}</FieldMessage>}
+          {deny.error != null && <FieldMessage tone="error">{authErrorMessage(deny.error)}</FieldMessage>}
+          {ownerNeedsProof && approve.error && <Button variant="ghost" onClick={() => {
+            approve.reset()
+            setVerifiedOwnerFor(null)
+          }}>Verify Owner email again</Button>}
         </section>
       ) : null}
       <ClientSessions title="Your signed-in devices" />

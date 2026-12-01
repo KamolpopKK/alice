@@ -11,7 +11,7 @@ export type AuthVoice = Extract<AliceCopyKey, 'login' | 'setup' | 'invite'>
  * greets the person with the approved line; without one (e.g. an invalid invite) the surface stays
  * factual and she does not appear. All scenery is decorative and outside the accessibility tree.
  */
-export function AuthShell({ title, intro, voice, children }: { title: string; intro?: string; voice?: AuthVoice; children?: ReactNode }) {
+export function AuthShell({ title, step, intro, voice, children }: { title: string; step?: string; intro?: string; voice?: AuthVoice; children?: ReactNode }) {
   const scene = {
     '--auth-scene-dark': `url(${AUTH_BACKGROUNDS.dark.src})`,
     '--auth-scene-light': `url(${AUTH_BACKGROUNDS.light.src})`,
@@ -24,6 +24,7 @@ export function AuthShell({ title, intro, voice, children }: { title: string; in
           <div className="auth-logo">
             <BrandLogo height={36} />
           </div>
+          {step && <p className="auth-step-label">{step}</p>}
           <h1 id="auth-title">{title}</h1>
           {voice && <p className="alice-says">{aliceSays(voice)}</p>}
           {intro && <p className="muted">{intro}</p>}

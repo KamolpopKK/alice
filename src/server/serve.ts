@@ -20,7 +20,7 @@ export async function serve(config: AliceConfig): Promise<void> {
   const address = await app.listen({ host: config.host, port: config.port })
   if (!config.publicUrlExplicit) {
     const actual = new URL(address)
-    if (config.host === '0.0.0.0' || config.host === '::') actual.hostname = 'localhost'
+    if (config.host === '0.0.0.0' || config.host === '::' || config.host === 'localhost') actual.hostname = 'localhost'
     config.publicUrl = actual
   }
   for (const hook of STARTUP_HOOKS) await hook(ctx)

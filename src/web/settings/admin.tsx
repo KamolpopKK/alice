@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Copy, KeyRound, Plus, RotateCw, UserPlus } from 'lucide-react'
-import type { AgentTokenInfo, PublicActor } from '../../shared/contracts'
+import type { AccessRequest, AgentTokenInfo, PublicActor } from '../../shared/contracts'
 import { client } from '../api'
+import { useAuth } from '../auth'
 import { ClientSessions } from '../components/ClientSessions'
 import { formatDate } from '../components/ui'
 import { errorText } from '../tasks/TaskDetail'
@@ -44,15 +45,18 @@ function SecretReveal({ label, value, onDismiss }: { label: string; value: strin
 }
 
 function Invites() {
+  const { verifiedMembership } = useAuth()
   const qc = useQueryClient()
   const invites = useQuery({ queryKey: ['invites'], queryFn: () => client.invites.list().then((items) => ({ items })) })
   const [note, setNote] = useState('')
+  const [email, setEmail] = useState('')
   const [url, setUrl] = useState<string | null>(null)
   const create = useMutation({
-    mutationFn: () => client.invites.create({ note }),
+    mutationFn: () => client.invites.create({ note, ...(email ? { email } : {}) }),
     onSuccess: (res) => {
       setUrl(res.url)
       setNote('')
+      setEmail('')
       void qc.invalidateQueries({ queryKey: ['invites'] })
     },
   })
@@ -70,6 +74,7 @@ function Invites() {
           create.mutate()
         }}
       >
+        {verifiedMembership && <TextField label="Recipient email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />}
         <TextField label="Note (optional)" placeholder="Who is this for?" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} />
         <Button variant="primary" type="submit" icon={UserPlus} loading={create.isPending}>
           Create invite link
@@ -96,7 +101,7 @@ function Invites() {
           <tbody>
             {invites.data.items.map((i) => (
               <tr key={i.id}>
-                <td>{i.note || <span className="ui-text-muted">—</span>}</td>
+                <td>{i.note || i.email || <span className="ui-text-muted">—</span>}</td>
                 <td>
                   <Badge tone={i.status === 'pending' ? 'info' : i.status === 'used' ? 'success' : 'neutral'}>{i.status}</Badge>
                 </td>
@@ -113,6 +118,82 @@ function Invites() {
           </tbody>
         </Table>
       )}
+    </section>
+  )
+}
+
+function AccessRequests() {
+  const qc = useQueryClient()
+  const requests = useQuery({ queryKey: ['access-requests'], queryFn: client.accessRequests.list, refetchInterval: 10_000 })
+  const decide = useMutation({
+    mutationFn: ({ id, decision }: { id: string; decision: 'approved' | 'rejected' }) => client.accessRequests.decide(id, decision),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['access-requests'] }),
+  })
+  function actions(request: AccessRequest) {
+    if (request.status !== 'pending') return formatDate(request.decidedAt!)
+    return <div className="resource-actions">
+      <Button size="sm" variant="primary" disabled={decide.isPending} onClick={() => decide.mutate({ id: request.id, decision: 'approved' })} aria-label={`Approve ${request.email}`}>Approve</Button>
+      <Button size="sm" variant="ghost" disabled={decide.isPending} onClick={() => decide.mutate({ id: request.id, decision: 'rejected' })} aria-label={`Decline ${request.email}`}>Decline</Button>
+    </div>
+  }
+  return (
+    <section className="resource-panel" aria-labelledby="access-requests-heading">
+      <SectionHeader title={<span id="access-requests-heading">Access requests</span>} level={3} />
+      {(requests.error || decide.error) && <FieldMessage tone="error">{errorText(decide.error ?? requests.error)}</FieldMessage>}
+      {decide.isSuccess && <p role="status">Decision saved.</p>}
+      {requests.isLoading ? <Skeleton lines={2} /> : requests.data?.items.length ? (
+        <Table caption="Server access requests">
+          <thead><tr><th scope="col">Name</th><th scope="col">Verified email</th><th scope="col">Status</th><th scope="col">Decision</th></tr></thead>
+          <tbody>{requests.data.items.map((request) => (
+            <tr key={request.id}>
+              <td>{request.displayName}</td><td>{request.email}</td><td>{request.status}</td><td>{actions(request)}</td>
+            </tr>
+          ))}</tbody>
+        </Table>
+      ) : <EmptyState title="No access requests" />}
+    </section>
+  )
+}
+
+function Members() {
+  const qc = useQueryClient()
+  const { actor } = useAuth()
+  const [selected, setSelected] = useState<PublicActor | null>(null)
+  const members = useQuery({ queryKey: ['actors'], queryFn: client.actors.list })
+  const revoke = useMutation({
+    mutationFn: client.actors.revokeMember,
+    onSuccess: async () => {
+      setSelected(null)
+      await qc.invalidateQueries({ queryKey: ['actors'] })
+      await qc.invalidateQueries({ queryKey: ['client-sessions'] })
+    },
+  })
+  const people = members.data?.filter((member) => member.kind === 'human' && member.id !== actor?.id) ?? []
+  return (
+    <section className="resource-panel" aria-labelledby="members-heading">
+      <SectionHeader title={<span id="members-heading">Members</span>} level={3} />
+      {members.error && <FieldMessage tone="error">{errorText(members.error)}</FieldMessage>}
+      {revoke.isSuccess && <p role="status">Member access revoked.</p>}
+      {members.isLoading ? <Skeleton lines={2} /> : people.length ? (
+        <ul>{people.map((member) => (
+          <li key={member.id}>
+            {member.displayName}{' '}
+            <Button size="sm" variant="ghost" onClick={() => { revoke.reset(); setSelected(member) }} aria-label={`Revoke access for ${member.displayName}`}>Revoke access</Button>
+          </li>
+        ))}</ul>
+      ) : <EmptyState title="No other members" />}
+      <ConfirmDialog
+        open={selected !== null}
+        onOpenChange={(open) => { if (!open) setSelected(null) }}
+        title={`Revoke access for ${selected?.displayName ?? 'this member'}?`}
+        confirmLabel="Revoke access"
+        destructive
+        busy={revoke.isPending}
+        error={revoke.error && <FieldMessage tone="error">{errorText(revoke.error)}</FieldMessage>}
+        onConfirm={() => { if (selected) revoke.mutate(selected.id) }}
+      >
+        Their active sessions end immediately. Their work and activity history stay in Alice.
+      </ConfirmDialog>
     </section>
   )
 }
@@ -274,6 +355,8 @@ export function AdminSection() {
     <div className="settings-stack">
       <Banner tone="info">Only you, as the workspace owner, can see this section.</Banner>
       <Invites />
+      <AccessRequests />
+      <Members />
       <Agents />
       <ClientSessions title="Desktop and CLI sessions" />
     </div>
