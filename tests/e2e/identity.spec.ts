@@ -1,10 +1,11 @@
 import { accountButton, signOut } from './fixtures'
 import { test as base, expect } from '@playwright/test'
-import { startApp, type RunningApp } from '../helpers/app'
+import { runCli, startApp, type RunningApp } from '../helpers/app'
 import { bootstrapOwner, HttpClient, OWNER } from '../helpers/client'
 import { startSmtp } from '../helpers/smtp'
 import Database from 'better-sqlite3'
 import path from 'node:path'
+import fs from 'node:fs'
 import type { ClientCredentials, DeviceAuthorization } from '../../src/shared/contracts'
 
 // spec นี้ต้องการ server ที่ยังไม่ bootstrap จึงไม่ใช้ fixture owner
@@ -137,9 +138,10 @@ test('a verified applicant waits for the Owner to approve access', async ({ page
   }
 })
 
-test('Owner setup and new web sign-in require email plus a passkey', async ({ page }) => {
+test('Owner setup, web sign-in and recovery require email plus a passkey', async ({ page }) => {
   const smtp = await startSmtp()
-  const server = await startApp({ env: { ...smtp.env, ALICE_HOST: 'localhost', ALICE_REQUIRE_VERIFIED_BOOTSTRAP: 'true' } })
+  const env = { ...smtp.env, ALICE_HOST: 'localhost', ALICE_REQUIRE_VERIFIED_BOOTSTRAP: 'true' }
+  let server = await startApp({ env })
   const url = new URL(server.url)
   url.hostname = 'localhost'
   const ownerAddress = 'owner@example.test'
@@ -163,7 +165,7 @@ test('Owner setup and new web sign-in require email plus a passkey', async ({ pa
     await expect(accountButton(page)).toBeVisible()
 
     await webauthn.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId: main.authenticatorId })
-    await addAuthenticator()
+    const backup = await addAuthenticator()
     await page.goto(new URL('/settings/devices', url).href)
     await page.getByLabel('Passkey name').fill('Backup key')
     await page.getByRole('button', { name: 'Add passkey' }).click()
@@ -216,7 +218,59 @@ test('Owner setup and new web sign-in require email plus a passkey', async ({ pa
     await expect(page.getByRole('heading', { name: 'Approved' })).toBeVisible()
     const credentials = await native.post<ClientCredentials>('/client/v1/device/token', { deviceCode: started.body.deviceCode })
     expect(credentials.status).toBe(200)
-    expect((await native.post('/client/v1/auth/refresh', { refreshToken: credentials.body.refreshToken })).status).toBe(200)
+    const refreshed = await native.post<ClientCredentials>('/client/v1/auth/refresh', { refreshToken: credentials.body.refreshToken })
+    expect(refreshed.status).toBe(200)
+
+    const originalCookie = (await page.context().cookies()).find((cookie) => cookie.name === 'alice_session')
+    if (!originalCookie) throw new Error('Expected an existing Owner session')
+    await page.context().clearCookies()
+    const dataDir = server.dataDir
+    const recoveryPath = path.join(dataDir, 'owner-recovery-token')
+    await server.stop()
+    const cliEnv = { ...env, ALICE_DATA_DIR: dataDir }
+    expect(runCli(['owner-recovery'], cliEnv).status).toBe(0)
+    const canceled = fs.readFileSync(recoveryPath, 'utf8').trim()
+    expect(runCli(['owner-recovery', '--cancel'], cliEnv).status).toBe(0)
+    expect(fs.existsSync(recoveryPath)).toBe(false)
+    const opening = runCli(['owner-recovery'], cliEnv)
+    expect(opening.status).toBe(0)
+    const recoveryToken = fs.readFileSync(recoveryPath, 'utf8').trim()
+    expect(opening.stdout.includes(recoveryToken)).toBe(false)
+    expect(fs.statSync(recoveryPath).mode & 0o777).toBe(0o600)
+    const fresh = new Database(path.join(dataDir, 'alice.db'))
+    try { fresh.prepare('UPDATE email_auth_challenges SET issued_at = issued_at - 30001').run() } finally { fresh.close() }
+    server = await startApp({ dataDir, env })
+    const recoveryUrl = new URL(server.url)
+    recoveryUrl.hostname = 'localhost'
+    const anon = new HttpClient(server.url)
+    const previous = new HttpClient(server.url)
+    previous.cookie = originalCookie.name + '=' + originalCookie.value
+    expect((await anon.post('/api/auth/recovery/start', { recoveryToken: canceled })).status).toBe(401)
+    const recoveryDb = new Database(path.join(dataDir, 'alice.db'))
+    try {
+      recoveryDb.prepare('UPDATE owner_recovery SET expires_at = 0').run()
+      expect((await anon.post('/api/auth/recovery/start', { recoveryToken })).status).toBe(401)
+      recoveryDb.prepare('UPDATE owner_recovery SET expires_at = ?').run(Date.now() + 30 * 60_000)
+    } finally {
+      recoveryDb.close()
+    }
+    expect((await previous.get('/api/auth/me')).status).toBe(200)
+    await webauthn.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId: backup.authenticatorId })
+    await addAuthenticator()
+    await page.goto(new URL('/owner-recovery', recoveryUrl).href)
+    await page.getByLabel('Owner recovery token', { exact: true }).fill(recoveryToken)
+    await page.getByRole('button', { name: 'Send code' }).click()
+    await expect(page.getByLabel('Verification code')).toBeVisible()
+    expect(smtp.messages.at(-1)?.includes(ownerAddress)).toBe(true)
+    await page.getByLabel('Verification code').fill(smtp.lastCode() ?? '')
+    await page.getByRole('button', { name: 'Verify email' }).click()
+    await page.getByRole('button', { name: 'Replace Owner passkey' }).click()
+    await expect(page.getByText('Passkey replaced. Sign in with your email and the new passkey.')).toBeVisible()
+    expect((await previous.get('/api/auth/me')).status).toBe(401)
+    expect((await anon.get('/api/auth/me')).status).toBe(401)
+    expect((await anon.post('/api/auth/recovery/start', { recoveryToken })).status).toBe(401)
+    expect((await anon.post('/client/v1/auth/refresh', { refreshToken: refreshed.body.refreshToken })).status).toBe(401)
+    expect(fs.existsSync(recoveryPath)).toBe(false)
   } finally {
     await server.stop()
     await smtp.stop()

@@ -13,7 +13,7 @@ import { Banner, ThemeProvider, ToastProvider, TooltipProvider } from './ui'
 
 // โค้ดเฉพาะ Desktop โหลดเมื่ออยู่ใน Tauri เท่านั้น
 const DesktopShell = lazy(() => import('./desktop/DesktopShell').then((m) => ({ default: m.DesktopShell })))
-import { InvitePage, JoinPage, LoginPage, MigrateAccountPage, SetupPage } from './pages/AuthPages'
+import { InvitePage, JoinPage, LoginPage, MigrateAccountPage, OwnerRecoveryPage, SetupPage } from './pages/AuthPages'
 import { ActivityPage } from './pages/ActivityPage'
 import { DocumentDetailPage } from './pages/DocumentDetailPage'
 import { DocumentsPage } from './pages/DocumentsPage'
@@ -69,6 +69,7 @@ export function AppRoutes() {
     <Routes>
       <Route path="/login" element={<PublicOnly><LoginPage /></PublicOnly>} />
       <Route path="/join" element={<PublicOnly><JoinPage /></PublicOnly>} />
+      <Route path="/owner-recovery" element={<PublicOnly><OwnerRecoveryPage /></PublicOnly>} />
       <Route path="/setup" element={<PublicOnly><SetupPage /></PublicOnly>} />
       <Route path="/invite/:token" element={<PublicOnly><InvitePage /></PublicOnly>} />
       <Route path="/account/migrate" element={<RequireAuth><MigrateAccountPage /></RequireAuth>} />

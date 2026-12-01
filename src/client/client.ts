@@ -224,6 +224,11 @@ export class AliceClient {
     migrationPasskeyOptions: () => this.call<PublicKeyCredentialCreationOptionsJSON>('POST', '/auth/migrate/passkey/options', { body: {} }),
     finishOwnerMigration: (credential: RegistrationResponseJSON) =>
       this.call<SignedIn>('POST', '/auth/migrate/passkey/verify', { body: { credential } }),
+    startOwnerRecovery: (recoveryToken: string) => this.call<{ sent: true }>('POST', '/auth/recovery/start', { body: { recoveryToken } }),
+    recoveryPasskeyOptions: (recoveryToken: string) =>
+      this.call<PublicKeyCredentialCreationOptionsJSON>('POST', '/auth/recovery/passkey/options', { body: { recoveryToken } }),
+    recoverOwner: (recoveryToken: string, credential: RegistrationResponseJSON) =>
+      this.call<{ recovered: true }>('POST', '/auth/recovery/passkey/verify', { body: { recoveryToken, credential } }),
     passkeyRegistrationOptions: () => this.call<PublicKeyCredentialCreationOptionsJSON>('POST', '/auth/passkey/register/options', { body: {} }),
     registerPasskey: (name: string, credential: RegistrationResponseJSON) =>
       this.call<{ passkey: PasskeyInfo }>('POST', '/auth/passkey/register/verify', { body: { credential, name } }),

@@ -813,6 +813,19 @@ export const MIGRATIONS: Migration[] = [
     name: 'email_challenge_binding',
     sql: `ALTER TABLE email_auth_challenges ADD COLUMN binding TEXT;`,
   },
+  {
+    version: 28,
+    name: 'owner_recovery',
+    sql: `
+      CREATE TABLE owner_recovery (
+        workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id),
+        actor_id TEXT NOT NULL REFERENCES actors(id),
+        token_hash TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        used_at TEXT
+      ) STRICT;
+    `,
+  },
 ]
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version

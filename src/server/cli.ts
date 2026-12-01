@@ -6,12 +6,16 @@ import { APP_VERSION, CLIENT_API_MIN_VERSION, CLIENT_API_VERSION, MCP_CONTRACT_V
 import { LATEST_SCHEMA_VERSION } from './db/migrations'
 import { parseArgs } from 'node:util'
 import path from 'node:path'
+import fs from 'node:fs'
 import { createBackup, restoreBackup } from './ops/backup'
 import { OpsError } from './ops/errors'
 import { exportWorkspace } from './ops/export'
 import { PURGE_SCOPES, describePlan, executePurge, planPurge } from './ops/purge'
-import { InstanceLockError } from './ops/lock'
+import { acquireInstanceLock, InstanceLockError } from './ops/lock'
 import { AliceError } from '../shared/errors'
+import { EventBus } from './events'
+import { getInstallationValue } from './domain/workspace'
+import { prepareOwnerRecovery } from './domain/owner-recovery'
 import { CLIENTS, installSkills, mcpConfigSnippet, parseSkillOption, type AgentClient } from './agent-setup'
 
 const USAGE = `Alice Server ${APP_VERSION}
@@ -21,6 +25,8 @@ Usage: alice-server <command> [options]
 Commands:
   serve       Start the web, API and MCP server
   migrate     Apply pending database migrations and exit
+  owner-recovery [--cancel]
+              Open or cancel one-time Owner recovery on a stopped Alice Server
   version [--json]
               Server, Client API range, MCP contract and schema versions
   backup [--out DIR]
@@ -98,6 +104,28 @@ export const commands: Record<string, CommandHandler> = {
       console.log(`Schema version: ${currentSchemaVersion(db)}`)
     } finally {
       db.close()
+    }
+    return 0
+  },
+  async 'owner-recovery'(args) {
+    const { values } = parseArgs({ args, options: { cancel: { type: 'boolean' } } })
+    const config = loadConfig()
+    if (!fs.existsSync(config.dbPath)) throw new OpsError('No Alice Server database found in the data directory.')
+    const release = acquireInstanceLock(config.dataDir)
+    try {
+      const db = openDatabase(config.dbPath)
+      try {
+        if (currentSchemaVersion(db) !== LATEST_SCHEMA_VERSION) throw new OpsError('Start Alice with this release before attempting recovery.')
+        const workspaceId = getInstallationValue(db, 'workspace_id')
+        if (!workspaceId || getInstallationValue(db, 'mode') === 'local') throw new OpsError('Owner recovery requires a Remote Alice Server database.')
+        const file = prepareOwnerRecovery({ config, db, workspaceId, bus: new EventBus() }, !!values.cancel)
+        if (file) console.log(`Restart Alice Server, then open /owner-recovery. The token is in ${file} and expires in 30 minutes.`)
+        else console.log('Owner recovery canceled.')
+      } finally {
+        db.close()
+      }
+    } finally {
+      release()
     }
     return 0
   },

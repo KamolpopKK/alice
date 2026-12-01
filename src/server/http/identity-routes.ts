@@ -18,6 +18,7 @@ import {
   bootstrapTokenInput,
   verifiedBootstrapInput,
   startAccountMigrationInput,
+  ownerRecoveryInput,
 } from '../../shared/contracts'
 import type { AppContext } from '../context'
 import { getPublicActor, listActors } from '../domain/actors'
@@ -26,6 +27,7 @@ import { EMAIL_AUTH_COOKIE, EMAIL_AUTH_TTL_SECONDS, consumeEmailProof, emailAuth
 import { decideAccessRequest, finishAccessRequest, getOwnRequest, listAccessRequests, submitAccessRequest } from '../domain/access-requests'
 import { mutate } from '../domain/activity'
 import { accountMigrationEmail, finishAccountMigration, startAccountMigration } from '../domain/account-migration'
+import { finishOwnerRecovery, proveOwnerRecoveryEmail, startOwnerRecoveryEmail } from '../domain/owner-recovery'
 import { AliceError } from '../../shared/errors'
 import {
   PASSKEY_COOKIE, PASSKEY_TTL_SECONDS, authenticationOptions, finishAuthentication, finishRegistration, listPasskeys,
@@ -92,7 +94,7 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
 
   app.post('/auth/email/start', { config: authRateLimit(ctx) }, async (req, reply) => {
     const { email, purpose, bootstrapToken } = parse(startEmailAuthInput, req.body)
-    if (purpose === 'migrate') throw new AliceError('FORBIDDEN', 'Start migration from your signed-in account.')
+    if (purpose === 'migrate' || purpose === 'recovery') throw new AliceError('FORBIDDEN', 'Use the dedicated account form to request this code.')
     if (purpose === 'join') requireOpenAdmission(ctx)
     if (purpose === 'bootstrap') requireBootstrapToken(ctx, bootstrapToken ?? '')
     const token = await startEmailAuth(ctx, email, purpose, req.ip)
@@ -119,6 +121,29 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
     const token = await startAccountMigration(ctx, actor, sessionId, { ...input, ip: req.ip })
     setEmailAuthCookie(ctx, reply, token)
     return reply.status(202).send({ sent: true })
+  })
+  app.post('/auth/recovery/start', { config: authRateLimit(ctx) }, async (req, reply) => {
+    const { recoveryToken } = parse(ownerRecoveryInput, req.body)
+    const token = await startOwnerRecoveryEmail(ctx, recoveryToken, req.ip)
+    setEmailAuthCookie(ctx, reply, token)
+    return reply.status(202).send({ sent: true })
+  })
+  app.post('/auth/recovery/passkey/options', { config: authRateLimit(ctx) }, async (req, reply) => {
+    const { recoveryToken } = parse(ownerRecoveryInput, req.body)
+    const { recovery, proof } = proveOwnerRecoveryEmail(ctx, recoveryToken, req.cookies[EMAIL_AUTH_COOKIE])
+    const { options, token } = await registrationOptions(ctx, { actorId: recovery.actor_id, name: proof.email, flow: 'recovery', binding: proof.proofId })
+    setPasskeyCookie(ctx, reply, token)
+    return options
+  })
+  app.post('/auth/recovery/passkey/verify', { config: authRateLimit(ctx) }, async (req, reply) => {
+    const { recoveryToken, credential } = parse(ownerRecoveryInput.and(passkeyResponseInput), req.body)
+    const emailToken = req.cookies[EMAIL_AUTH_COOKIE]
+    const { proof } = proveOwnerRecoveryEmail(ctx, recoveryToken, emailToken)
+    const registration = await finishRegistration(ctx, req.cookies[PASSKEY_COOKIE], credential as unknown as RegistrationResponseJSON, 'recovery', proof.proofId)
+    finishOwnerRecovery(ctx, recoveryToken, emailToken, registration)
+    reply.clearCookie(EMAIL_AUTH_COOKIE, { path: '/' })
+    reply.clearCookie(PASSKEY_COOKIE, { path: '/' })
+    return { recovered: true }
   })
   app.post('/auth/migrate/complete', { config: authRateLimit(ctx) }, async (req, reply) => {
     const { actor, sessionId } = requireBrowserSession(req)

@@ -30,10 +30,11 @@ function useSubmit<T>(fn: () => Promise<T>, onDone: (value: T) => void | Promise
   return { submit, error, busy }
 }
 
-export function EmailVerificationForm({ purpose, bootstrapToken, sendCode, onVerified }: {
+export function EmailVerificationForm({ purpose, bootstrapToken, sendCode, addressless, onVerified }: {
   purpose: EmailAuthPurpose
   bootstrapToken?: string
   sendCode?: (email: string) => Promise<unknown>
+  addressless?: boolean
   onVerified: () => void | Promise<void>
 }) {
   const [email, setEmail] = useState('')
@@ -63,7 +64,7 @@ export function EmailVerificationForm({ purpose, bootstrapToken, sendCode, onVer
   if (step === 'email') {
     return (
       <form onSubmit={send.submit} className="stack">
-        <TextInput label="Email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+        {!addressless && <TextInput label="Email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />}
         <ErrorMessage error={send.error} />
         <button className="primary" type="submit" disabled={send.busy}>{send.busy ? 'Sending…' : 'Send code'}</button>
       </form>
@@ -80,7 +81,7 @@ export function EmailVerificationForm({ purpose, bootstrapToken, sendCode, onVer
       <form onSubmit={send.submit} className="stack">
         <ErrorMessage error={send.error} />
         <button type="submit" disabled={send.busy || verify.busy}>{send.busy ? 'Sending…' : 'Send a new code'}</button>
-        <button type="button" disabled={send.busy || verify.busy} onClick={() => setStep('email')}>Change email</button>
+        {!addressless && <button type="button" disabled={send.busy || verify.busy} onClick={() => setStep('email')}>Change email</button>}
       </form>
     </div>
   )
@@ -129,6 +130,7 @@ export function LoginPage() {
         <button type="submit" disabled={passkey.busy}>{passkey.busy ? 'Waiting for passkey…' : ownerPasskey ? 'Continue with your Owner passkey' : 'Sign in with a passkey'}</button>
       </form>}
       {admissionOpen && <Link to="/join" state={location.state}>Request access</Link>}
+      {passkeys && <Link to="/owner-recovery">Recover Owner access</Link>}
     </AuthCard>
   )
 }
@@ -230,6 +232,43 @@ function AccountFields(props: {
 export function SetupPage() {
   const { verifiedBootstrap } = useAuth()
   return verifiedBootstrap ? <VerifiedSetupPage /> : <LegacySetupPage />
+}
+
+export function OwnerRecoveryPage() {
+  const { emailAuth } = useAuth()
+  const [token, setToken] = useState('')
+  const [verified, setVerified] = useState(false)
+  const [recovered, setRecovered] = useState(false)
+  const recover = useSubmit(async () => {
+    const { startRegistration } = await import('@simplewebauthn/browser')
+    const optionsJSON = await client.auth.recoveryPasskeyOptions(token)
+    return client.auth.recoverOwner(token, await startRegistration({ optionsJSON }))
+  }, () => {
+    setToken('')
+    setRecovered(true)
+  })
+  return (
+    <AuthCard title="Recover Owner access" voice="setup">
+      {recovered ? <p role="status">Passkey replaced. Sign in with your email and the new passkey.</p>
+        : !emailAuth ? <p role="status">Email verification is unavailable. Contact the server operator.</p>
+        : verified ? <form className="stack" onSubmit={recover.submit}>
+          <ErrorMessage error={recover.error} />
+          <button className="primary" type="submit" disabled={recover.busy}>Replace Owner passkey</button>
+          <button type="button" onClick={() => setVerified(false)} disabled={recover.busy}>Start over</button>
+        </form> : <>
+          <PasswordInput label="Owner recovery token" value={token} onChange={(event) => setToken(event.target.value)} autoComplete="off" />
+          <p>The verification code goes to the Owner’s existing email address.</p>
+          <EmailVerificationForm addressless purpose="recovery" sendCode={() => {
+            if (!token.trim()) throw new Error('Enter the recovery token from the server.')
+            return client.auth.startOwnerRecovery(token.trim())
+          }} onVerified={() => {
+            setToken(token.trim())
+            setVerified(true)
+          }} />
+        </>}
+      <Link to="/login">Back to sign in</Link>
+    </AuthCard>
+  )
 }
 
 export function MigrateAccountPage() {

@@ -39,6 +39,7 @@ export interface AccessRequest {
 export const passkeyNameInput = z.object({ name: z.string().trim().min(1).max(80) })
 export const verifiedBootstrapInput = bootstrapTokenInput.extend({ displayName: displayNameSchema })
 export const startAccountMigrationInput = z.object({ email: emailAddress, password: z.string().min(1).max(256) })
+export const ownerRecoveryInput = z.object({ recoveryToken: z.string().min(1).max(512) })
 export const passkeyResponseInput = z.object({
   credential: z.looseObject({ id: z.string().min(1).max(1024), response: z.record(z.string(), z.unknown()) }),
 })

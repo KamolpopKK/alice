@@ -73,6 +73,17 @@ and create a passkey before opening enrollment. Other existing members can migra
 from the same settings page. A successful migration preserves the account ID and history,
 ends its old sessions, and turns off password sign-in for that account.
 
+### Recover Owner access
+
+If every Owner passkey is lost, stop the server and run `alice-server owner-recovery` using the
+same environment and data directory. The command reports the location of a private token file.
+Restart the server, open `/owner-recovery` on its HTTPS domain, and enter the token within 30
+minutes. The code goes to the existing Owner email. After you verify it and create a replacement
+passkey, Alice revokes the old passkeys and sessions. Sign in again with email and the new passkey.
+
+To cancel an unfinished recovery, stop the server and run `alice-server owner-recovery --cancel`.
+Email delivery must be available to complete recovery.
+
 `compose.yaml` also reads these from `.env`:
 
 | Variable | Default | Notes |
