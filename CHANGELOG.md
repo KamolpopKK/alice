@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+## 0.2.13 — 2026-12-01
+
+### Added
+
+- **Verified sign-in and membership on Alice Server.** With SMTP and HTTPS configured, people prove
+  their email with a one-time code. Invitations are bound to a verified address, anyone with the
+  server URL can **Request access** for the Owner to approve, and members can add passkeys and sign
+  in with one, even while email delivery is down.
+- **Owner email + passkey, passkey alone on trusted browsers.** Sign in leads with **Sign in with a
+  passkey**. On a new browser the Owner continues to **Confirm your email — Step 2 of 2**, which then
+  trusts that browser; later sign-ins there need only the passkey. **Sign out and forget this
+  browser** and **Settings → Devices & Sessions → Trusted browsers** remove trust at once. Owner
+  recovery and an Owner email change clear every trusted browser. Desktop and CLI approvals still
+  need an email code and a passkey for each request.
+- **Owner recovery from the server.** `alice-server owner-recovery` issues a one-time token for
+  `/owner-recovery`, which replaces lost Owner passkeys after an email code.
+- **In-place account migration.** Existing accounts switch to verified email (and the Owner to a
+  passkey) under **Settings → General → Update sign-in method**, keeping their ID and history.
+- **Revoke a member's access** ends their web, Desktop and CLI sessions together.
+
+### Changed
+
+- **Clearer sign-in pages.** Errors appear next to the field or button that caused them, in plain
+  language without raw browser text; multi-step flows show "Step n of m"; other options sit in a
+  separate group. Every page passes an automated WCAG 2.2 AA audit from 320 px to desktop, light and
+  dark.
+- **Refresh all eight bundled skills to 0.2.13.** Update Desktop/CLI and restart the agent session.
+
+### Upgrade notes
+
+- Additive schema migrations, including `owner_trusted_browsers`. Back up first as usual. Open
+  sessions keep working; no browser is trusted until the Owner's next email + passkey sign-in.
+- New settings: `ALICE_SMTP_URL`, `ALICE_SMTP_FROM`, `ALICE_EMAIL_OTP_SECRET`,
+  `ALICE_PAUSE_ACCOUNT_ENROLLMENT`. See **Authentication rollout** in `docs/operations.md`.
+- Client API adds the Owner sign-in step and trusted-browser routes; `POST /auth/logout` accepts
+  `{ forgetBrowser }`. No MCP contract change.
+
 ## 0.2.12 — 2026-11-30
 
 ### Added
