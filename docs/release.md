@@ -1,3 +1,11 @@
+# Alice 0.2.14 — No Keychain prompt after Desktop updates
+
+- **macOS Keychain.** Alice Desktop now keeps Remote sign-ins through the system `security` tool, like
+  Local workspaces. Before, macOS tied each stored sign-in to the exact app build and asked for
+  Keychain access after every update. The update to 0.2.14 moves existing sign-ins and may ask one last
+  time; later updates do not ask.
+- No schema, Client API or MCP contract change. All eight skills advance to 0.2.14.
+
 # Alice 0.2.13 — Verified sign-in, and a passkey alone on trusted browsers
 
 - **Verified membership.** With SMTP and HTTPS configured, people confirm their email with a one-time
