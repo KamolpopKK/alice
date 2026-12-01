@@ -5,6 +5,8 @@ import { useQuery } from '@tanstack/react-query'
 import { client } from '../api'
 import { useAuth } from '../auth'
 import { ErrorMessage, PasswordInput, TextInput } from '../components/ui'
+import { AuthAlternatives, AuthError, AuthStatus } from '../auth-ui/AuthStep'
+import { PasskeysUnsupportedError } from '../auth-ui/authErrors'
 import { AuthShell } from '../brand'
 import { safeReturnPath } from '../navigation'
 import type { EmailAuthPurpose } from '../../shared/contracts'
@@ -55,33 +57,37 @@ export function EmailVerificationForm({ purpose, bootstrapToken, sendCode, verif
       await onVerified()
     },
   )
+  const fieldErrorId = useId()
   if (step === 'verified') return (
     <div className="stack">
-      <p role="status">Email verified.</p>
-      <ErrorMessage error={verify.error} />
+      <AuthStatus>Email verified.</AuthStatus>
+      <AuthError error={verify.error} />
       {verify.error != null && <button type="button" onClick={() => setStep('email')}>Start over</button>}
     </div>
   )
   if (step === 'email') {
     return (
       <form onSubmit={send.submit} className="stack">
-        {!addressless && <TextInput label="Email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />}
-        <ErrorMessage error={send.error} />
+        {!addressless && <TextInput label="Email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required
+          aria-invalid={send.error != null || undefined} aria-describedby={send.error != null ? fieldErrorId : undefined} />}
+        <AuthError error={send.error} context="email" id={fieldErrorId} />
         <button className="primary" type="submit" disabled={send.busy}>{send.busy ? 'Sending…' : 'Send code'}</button>
+        <AuthStatus>{send.busy ? 'Sending the code…' : ''}</AuthStatus>
       </form>
     )
   }
   return (
     <div className="stack">
-      <p role="status">Check your email for an 8-digit code.</p>
+      <AuthStatus>{verify.busy ? 'Checking the code…' : send.busy ? 'Sending a new code…' : 'Check your email for an 8-digit code.'}</AuthStatus>
       <form onSubmit={verify.submit} className="stack">
-        <TextInput label="Verification code" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} pattern="[0-9]{8}" maxLength={8} required autoFocus />
-        <ErrorMessage error={verify.error} />
+        <TextInput label="Verification code" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} pattern="[0-9]{8}" maxLength={8} required autoFocus
+          aria-invalid={verify.error != null || undefined} aria-describedby={verify.error != null ? fieldErrorId : undefined} />
+        <AuthError error={verify.error} context="code" id={fieldErrorId} />
         <button className="primary" type="submit" disabled={verify.busy || send.busy}>{verify.busy ? 'Verifying…' : 'Verify email'}</button>
       </form>
       <form onSubmit={send.submit} className="stack">
-        <ErrorMessage error={send.error} />
         <button type="submit" disabled={send.busy || verify.busy}>{send.busy ? 'Sending…' : 'Send a new code'}</button>
+        <AuthError error={send.error} context="email" />
         {!addressless && <button type="button" disabled={send.busy || verify.busy} onClick={() => setStep('email')}>Change email</button>}
       </form>
     </div>
@@ -108,7 +114,7 @@ export function LoginPage() {
   )
   const passkey = useSubmit(async () => {
     const { browserSupportsWebAuthn, startAuthentication } = await import('@simplewebauthn/browser')
-    if (!browserSupportsWebAuthn()) throw new Error('Passkeys are unavailable in this browser. Try email sign-in.')
+    if (!browserSupportsWebAuthn()) throw new PasskeysUnsupportedError()
     const optionsJSON = await (ownerPasskey ? client.auth.ownerPasskeyOptions() : client.auth.passkeySignInOptions())
     const credential = await startAuthentication({ optionsJSON })
     return ownerPasskey ? client.auth.verifyOwnerPasskey(credential) : client.auth.verifyPasskeySignIn(credential)
@@ -118,7 +124,7 @@ export function LoginPage() {
   })
 
   if (ownerStep) return (
-    <AuthCard title="Confirm your email" intro={`Step 2 of 2 · We'll send a code to ${ownerStep.email} to confirm this browser.`}>
+    <AuthCard title="Confirm your email" step="Step 2 of 2" intro={`We'll send a code to ${ownerStep.email} to confirm this browser. Next time, your passkey alone is enough here.`}>
       <EmailVerificationForm
         purpose="sign-in"
         addressless
@@ -126,7 +132,9 @@ export function LoginPage() {
         verifyCode={(code) => client.auth.ownerStepVerify(code)}
         onVerified={signedIn}
       />
-      <button type="button" onClick={() => setOwnerStep(null)}>Back to passkey sign-in</button>
+      <AuthAlternatives>
+        <button type="button" onClick={() => setOwnerStep(null)}>Back to passkey sign-in</button>
+      </AuthAlternatives>
     </AuthCard>
   )
 
@@ -135,7 +143,8 @@ export function LoginPage() {
     <button className="primary" type="submit" disabled={passkey.busy}>
       {passkey.busy ? 'Waiting for passkey…' : ownerPasskey ? 'Continue with your Owner passkey' : 'Sign in with a passkey'}
     </button>
-    <ErrorMessage error={passkey.error} />
+    <AuthError error={passkey.error} context="passkey" />
+    <AuthStatus>{passkey.busy ? 'Waiting for your passkey…' : ''}</AuthStatus>
   </form>
   const switchTo = (next: 'passkey' | 'email' | 'password') => {
     setOwnerPasskey(false)
@@ -146,7 +155,7 @@ export function LoginPage() {
       {current === 'passkey' && passkeys ? passkeyForm : current === 'password' && legacyPassword ? <form onSubmit={submit} className="stack">
         <TextInput label="Username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required autoFocus />
         <PasswordInput label="Password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-        <ErrorMessage error={error} />
+        <AuthError error={error} />
         <button className="primary" type="submit" disabled={busy}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
@@ -158,13 +167,13 @@ export function LoginPage() {
         }} />
         {ownerPasskey && passkeys && passkeyForm}
       </> : <p role="status">Email verification is unavailable.</p>}
-      {!ownerPasskey && <div className="stack">
-        {passkeys && current !== 'passkey' && <button type="button" onClick={() => switchTo('passkey')}>Sign in with a passkey instead</button>}
-        {emailAuth && current !== 'email' && <button type="button" onClick={() => switchTo('email')}>Use an email code instead</button>}
-        {legacyPassword && current !== 'password' && <button type="button" onClick={() => switchTo('password')}>Sign in with username</button>}
-      </div>}
-      {admissionOpen && <Link to="/join" state={location.state}>Request access</Link>}
-      {passkeys && <Link to="/owner-recovery">Recover Owner access</Link>}
+      <AuthAlternatives>
+        {!ownerPasskey && passkeys && current !== 'passkey' && <button type="button" onClick={() => switchTo('passkey')}>Sign in with a passkey instead</button>}
+        {!ownerPasskey && emailAuth && current !== 'email' && <button type="button" onClick={() => switchTo('email')}>Use an email code instead</button>}
+        {!ownerPasskey && legacyPassword && current !== 'password' && <button type="button" onClick={() => switchTo('password')}>Sign in with username</button>}
+        {admissionOpen && <Link to="/join" state={location.state}>Request access</Link>}
+        {passkeys && <Link to="/owner-recovery">Recover Owner access</Link>}
+      </AuthAlternatives>
     </AuthCard>
   )
 }
@@ -202,7 +211,7 @@ export function JoinPage() {
         <p role="status">Checking your request…</p>
       ) : status.error ? (
         <div className="stack">
-          <ErrorMessage error={status.error} />
+          <AuthError error={status.error} />
           <button type="button" onClick={() => setVerified(false)}>Verify email again</button>
         </div>
       ) : state === 'pending' ? (
@@ -215,17 +224,19 @@ export function JoinPage() {
       ) : state === 'approved' ? (
         <form onSubmit={signIn.submit} className="stack">
           <p role="status">Your request was approved.</p>
-          <ErrorMessage error={signIn.error} />
+          <AuthError error={signIn.error} />
           <button className="primary" type="submit" disabled={signIn.busy}>Enter Alice</button>
         </form>
       ) : (
         <form onSubmit={request.submit} className="stack">
           <TextInput label="Display name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} maxLength={80} required autoFocus />
-          <ErrorMessage error={request.error} />
+          <AuthError error={request.error} />
           <button className="primary" type="submit" disabled={request.busy}>Send request</button>
         </form>
       )}
-      <Link to="/login" state={location.state}>Back to sign in</Link>
+      <AuthAlternatives>
+        <Link to="/login" state={location.state}>Back to sign in</Link>
+      </AuthAlternatives>
     </AuthCard>
   )
 }
@@ -443,10 +454,10 @@ export function InvitePage() {
         {verifiedMembership
           ? <TextInput label="Display name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} required maxLength={80} autoComplete="name" autoFocus />
           : <AccountFields {...{ username, setUsername, displayName, setDisplayName, password, setPassword }} />}
-        <ErrorMessage error={error} />
+        <AuthError error={error} />
         {verifiedMembership && error != null && <button type="button" onClick={() => setVerified(false)}>Verify email again</button>}
         <button className="primary" type="submit" disabled={busy}>
-          Create account
+          {busy ? 'Creating account…' : 'Create account'}
         </button>
       </form>
       )}
