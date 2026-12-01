@@ -25,6 +25,8 @@ export type EmailAuthPurpose = (typeof EMAIL_AUTH_PURPOSES)[number]
 export const bootstrapTokenInput = z.object({ bootstrapToken: z.string().min(1).max(512) })
 export const startEmailAuthInput = z.object({ email: emailAddress, purpose: z.enum(EMAIL_AUTH_PURPOSES), bootstrapToken: bootstrapTokenInput.shape.bootstrapToken.optional() })
 export const verifyEmailAuthInput = z.object({ code: z.string().regex(/^\d{8}$/) })
+/** `forgetBrowser`: the Owner also stops trusting this browser (next sign-in needs email + passkey). */
+export const logoutInput = z.object({ forgetBrowser: z.boolean().optional() }).optional()
 export const createAccessRequestInput = z.object({ displayName: displayNameSchema })
 export const decideAccessRequestInput = z.object({ decision: z.enum(['approved', 'rejected']) })
 export interface AccessRequest {

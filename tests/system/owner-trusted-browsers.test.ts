@@ -2,7 +2,7 @@ import path from 'node:path'
 import Database from 'better-sqlite3'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startApp, type RunningApp } from '../helpers/app'
-import { inspectDb } from '../helpers/db'
+import { activityFor, inspectDb } from '../helpers/db'
 import { TestBrowser, bootstrapPasskeyOwner, passkeySignIn, verifiedAuthEnv, type SoftAuthenticator } from '../helpers/passkey'
 import { startSmtp } from '../helpers/smtp'
 
@@ -136,6 +136,34 @@ describe('Owner trusted browsers', () => {
     expect(rows.every((r) => !r.token_hash.includes(token))).toBe(true)
     expect(rows[0].label).toBe('Chrome on macOS')
     expect(app.output()).not.toContain(token)
+  })
+
+  it('keeps trust on a plain sign out and drops it when the Owner forgets the browser', async () => {
+    const kiosk = new TestBrowser(app.url)
+    expect((await passkeySignIn(kiosk, ownerKey)).body).toMatchObject({ next: 'owner-email' })
+    allowResend()
+    await kiosk.post('/api/auth/owner/step/email/start')
+    const signedIn = await kiosk.post<{ actor: { id: string } }>('/api/auth/owner/step/email/verify', { code: smtp.lastCode() })
+    const ownerId = signedIn.body.actor.id
+    const token = kiosk.cookies.get(TRUST_COOKIE)!
+
+    expect((await kiosk.post('/api/auth/logout', { forgetBrowser: false })).status).toBe(200)
+    expect((await passkeySignIn(kiosk, ownerKey)).body).toMatchObject({ actor: { isOwner: true } })
+
+    const forgot = await kiosk.post('/api/auth/logout', { forgetBrowser: true })
+    expect(forgot.status).toBe(200)
+    expect(forgot.setCookies.some((c) => c.startsWith(`${TRUST_COOKIE}=;`))).toBe(true)
+    expect(kiosk.cookies.has(TRUST_COOKIE)).toBe(false)
+    expect((await kiosk.get('/api/auth/me')).status).toBe(401)
+    expect((await passkeySignIn(kiosk, ownerKey)).body).toMatchObject({ next: 'owner-email' })
+    // ค่าเดิมที่ถูกคัดลอกไว้ก็ใช้ไม่ได้แล้ว
+    const copy = new TestBrowser(app.url)
+    copy.cookies.set(TRUST_COOKIE, token)
+    expect((await passkeySignIn(copy, ownerKey)).body).toMatchObject({ next: 'owner-email' })
+
+    const forgotten = activityFor<{ reason: string; trustedBrowserId: string }>(app, ownerId).filter((e) => e.verb === 'owner.browser_forgotten')
+    expect(forgotten.at(-1)).toMatchObject({ actor_id: ownerId, data: { reason: 'forgotten' } })
+    expect(JSON.stringify(forgotten)).not.toContain(token)
   })
 
   it('keeps a two-step Owner session from before the upgrade working', async () => {

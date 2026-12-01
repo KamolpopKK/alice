@@ -13,6 +13,7 @@ import {
   loginInput,
   startEmailAuthInput,
   verifyEmailAuthInput,
+  logoutInput,
   passkeyNameInput,
   passkeyResponseInput,
   bootstrapTokenInput,
@@ -64,7 +65,7 @@ import {
   rotateAgentToken,
 } from '../domain/identity'
 import { authRateLimit, browserContext, requireAuth, SESSION_COOKIE, setSessionCookie } from './auth'
-import { findTrust, touchTrust } from '../domain/trusted-browsers'
+import { TRUST_COOKIE, findTrust, forgetBrowser, touchTrust } from '../domain/trusted-browsers'
 import { OWNER_STEP_COOKIE, OWNER_STEP_TTL_SECONDS, consumeOwnerStep, maskEmail, ownerStep, startOwnerStep, stepExpired } from '../domain/owner-step'
 import { parse } from './validate'
 
@@ -338,6 +339,11 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
   })
 
   app.post('/auth/logout', async (req, reply) => {
+    const forget = parse(logoutInput, req.body)?.forgetBrowser === true
+    if (forget) {
+      if (req.auth?.via === 'session' && req.auth.actor.isOwner) forgetBrowser(ctx, req.auth.actor, req.cookies[TRUST_COOKIE])
+      reply.clearCookie(TRUST_COOKIE, { path: '/' })
+    }
     if (req.auth?.sessionId) revokeSession(ctx, req.auth.sessionId)
     if (req.auth?.clientSessionId) revokeCurrentClientSession(ctx, req.auth.actor, req.auth.clientSessionId)
     reply.clearCookie(SESSION_COOKIE, { path: '/' })

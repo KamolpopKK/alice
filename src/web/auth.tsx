@@ -14,7 +14,7 @@ interface AuthState {
   admissionOpen: boolean
   legacyPassword: boolean
   loading: boolean
-  signOut: () => Promise<void>
+  signOut: (options?: { forgetBrowser?: boolean }) => Promise<void>
   refresh: () => Promise<void>
 }
 
@@ -49,14 +49,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     admissionOpen: state.data?.admissionOpen ?? false,
     legacyPassword: state.data?.legacyPassword ?? true,
     loading: me.isLoading || state.isLoading,
-    signOut: async () => {
+    signOut: async (options?: { forgetBrowser?: boolean }) => {
       if (isDesktop) {
         // Desktop: Rust revoke session ของ profile นี้และลบ credential ออกจาก OS store
         const { native } = await import('./desktop/native')
         const { active } = await native.profiles()
         if (active) await native.logout(active)
       } else {
-        await client.auth.logout()
+        await client.auth.logout(options)
       }
       setCsrfToken(null)
       qc.setQueryData(['auth', 'me'], null)

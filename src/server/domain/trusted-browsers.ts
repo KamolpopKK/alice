@@ -1,7 +1,9 @@
 import { generateSecret, sha256 } from '../auth/crypto'
 import type { DB } from '../db/database'
 import { newId } from '../ids'
-import type { Mutation } from './activity'
+import type { AppContext } from '../context'
+import { mutate, type Mutation } from './activity'
+import type { Actor } from './actors'
 
 // browser ที่ Owner ผ่านอีเมล + passkey ครบแล้ว (SPEC: Owner trusted browsers)
 // token อยู่ใน cookie HttpOnly ของ browser; server เก็บแค่ hash และถอนได้ทันที
@@ -95,4 +97,11 @@ export function clearOwnerTrust(m: Mutation, actorId: string, reason: TrustRevok
     .all(actorId, m.workspaceId) as { id: string }[]).map((r) => r.id)
   for (const id of ids) revokeTrust(m, actorId, id, reason)
   return ids.length
+}
+
+/** "Sign out and forget this browser": revokes the trust this browser holds for the Owner, if any. */
+export function forgetBrowser(ctx: AppContext, actor: Actor, token: string | undefined): boolean {
+  const trust = findTrust(ctx.db, ctx.workspaceId, actor.id, token)
+  if (!trust) return false
+  return mutate(ctx, actor, (m) => revokeTrust(m, actor.id, trust.id, 'forgotten')).value
 }

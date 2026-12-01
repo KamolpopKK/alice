@@ -98,6 +98,10 @@ test('an invited member confirms their email before creating an account', async 
     await page.getByLabel('Passkey name').fill('Test laptop')
     await page.getByRole('button', { name: 'Add passkey' }).click()
     await expect(page.getByText('Passkey added.', { exact: true })).toBeVisible()
+    await accountButton(page).click()
+    await expect(page.getByRole('menuitem', { name: 'Sign out', exact: true })).toBeVisible()
+    await expect(page.getByRole('menuitem', { name: 'Sign out and forget this browser' })).toHaveCount(0)
+    await page.keyboard.press('Escape')
     await signOut(page)
     smtp.setFailing(true)
     await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
@@ -194,9 +198,10 @@ test('Owner setup, web sign-in and recovery require email plus a passkey', async
     await page.getByRole('button', { name: 'Sign in with a passkey', exact: true }).click()
     await expect(accountButton(page)).toBeVisible()
 
-    // browser ใหม่: passkey ก่อน แล้วต่อด้วยรหัสอีเมลในการ์ดเดียวกัน
-    await signOut(page)
-    await page.context().clearCookies({ name: 'alice_trusted_browser' })
+    // เลิกจำ browser นี้: passkey ก่อน แล้วต่อด้วยรหัสอีเมลในการ์ดเดียวกัน
+    await accountButton(page).click()
+    await page.getByRole('menuitem', { name: 'Sign out and forget this browser' }).click()
+    expect((await page.context().cookies()).some((cookie) => cookie.name === 'alice_trusted_browser')).toBe(false)
     await page.getByRole('button', { name: 'Sign in with a passkey', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Confirm your email' })).toBeVisible()
     await expect(page.getByText('Step 2 of 2')).toBeVisible()

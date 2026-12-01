@@ -205,7 +205,7 @@ export class AliceClient {
     me: () => this.get<{ actor: PublicActor; csrfToken: string | null; via?: string }>('/auth/me'),
     login: (input: In<typeof loginInput>) => this.call<SignedIn>('POST', '/auth/login', { body: input }),
     bootstrap: (input: In<typeof bootstrapInput>) => this.call<SignedIn>('POST', '/auth/bootstrap', { body: input }),
-    logout: () => this.call<{ ok: true }>('POST', '/auth/logout', { body: {} }),
+    logout: (options: { forgetBrowser?: boolean } = {}) => this.call<{ ok: true }>('POST', '/auth/logout', { body: options }),
     startEmail: (input: { email: string; purpose: EmailAuthPurpose; bootstrapToken?: string }) =>
       this.call<{ sent: true }>('POST', '/auth/email/start', { body: input }),
     verifyEmail: (code: string) => this.call<{ verified: true }>('POST', '/auth/email/verify', { body: { code } }),
