@@ -53,8 +53,14 @@ your password.
 
 | Credential | Where it lives |
 |---|---|
-| Refresh credential | macOS Keychain, Windows Credential Manager or Linux Secret Service, via the Rust `keyring` crate, service `alice-desktop` |
+| Refresh credential | macOS Keychain through the system `security` tool, service `alice-desktop-keychain`; Windows Credential Manager or Linux Secret Service through the Rust `keyring` crate, service `alice-desktop` |
 | Access credential | Rust process memory only |
+
+On macOS the app is self-signed and has no Apple Team ID. An item the app wrote itself would be tied to
+that exact build, so macOS would ask for Keychain access again after every update. Items written through
+`/usr/bin/security` stay readable across updates with no prompt, as for Local workspaces. Alice 0.2.13 and
+earlier stored sign-ins under `alice-desktop`; the first launch of a newer version moves each one, which
+may ask for Keychain access one last time.
 
 **Sign out** revokes that profile's session and deletes the stored credential. When a session is revoked
 elsewhere, for example from **Devices** or **Admin** in the web dashboard, the next request fails and the

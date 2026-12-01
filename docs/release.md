@@ -264,8 +264,9 @@ It is released **without an Apple Developer ID**:
 - **Updates.** Updates are verified with the Tauri updater key. Files the app downloads or writes itself
   (updates, the runtime, the `alice` launcher) are not quarantined and need no new approval.
 - **Keychain.** Local workspace capabilities are stored through the system `security` tool, so updates
-  never trigger Keychain prompts for them. Remote sign-ins are stored by the app itself; with an ad-hoc
-  signature macOS may ask once after an update, while the stable self-signed identity avoids that.
+  never trigger Keychain prompts for them. From 0.2.14 Remote sign-ins are stored the same way. Earlier
+  versions stored them through the app itself, and because a self-signed app has no Team ID macOS tied
+  each item to that exact build, so every update asked for Keychain access again.
 
 ### Installing
 
