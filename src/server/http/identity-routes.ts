@@ -1,4 +1,5 @@
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server'
 import * as z from 'zod'
 import {
   acceptInviteInput,
@@ -12,12 +13,20 @@ import {
   loginInput,
   startEmailAuthInput,
   verifyEmailAuthInput,
+  passkeyNameInput,
+  passkeyResponseInput,
 } from '../../shared/contracts'
 import type { AppContext } from '../context'
 import { getPublicActor, listActors } from '../domain/actors'
 import { revokeCurrentClientSession } from '../domain/client-sessions'
 import { EMAIL_AUTH_COOKIE, EMAIL_AUTH_TTL_SECONDS, emailAuthAvailable, startEmailAuth, verifyEmailAuth } from '../domain/email-auth'
 import { decideAccessRequest, finishAccessRequest, getOwnRequest, listAccessRequests, submitAccessRequest } from '../domain/access-requests'
+import { mutate } from '../domain/activity'
+import { AliceError } from '../../shared/errors'
+import {
+  PASSKEY_COOKIE, PASSKEY_TTL_SECONDS, authenticationOptions, finishAuthentication, finishRegistration, listPasskeys,
+  passkeysAvailable, recordPasskeyUse, registrationOptions, requireVerifiedPasskeyAccount, revokePasskey, storePasskey,
+} from '../domain/passkeys'
 import {
   acceptInvite,
   acceptVerifiedInvite,
@@ -37,6 +46,7 @@ import {
   revokeAgentToken,
   revokeInvite,
   revokeSession,
+  resolveSession,
   rotateAgentToken,
 } from '../domain/identity'
 import { authRateLimit, requireAuth, SESSION_COOKIE, setSessionCookie } from './auth'
@@ -44,11 +54,22 @@ import { parse } from './validate'
 
 const idParam = z.object({ id: z.string().min(1).max(64) })
 
+function setPasskeyCookie(ctx: AppContext, reply: FastifyReply, token: string): void {
+  reply.setCookie(PASSKEY_COOKIE, token, { path: '/', httpOnly: true, sameSite: 'strict', secure: ctx.config.cookieSecure, maxAge: PASSKEY_TTL_SECONDS })
+}
+
+function requireBrowserSession(req: FastifyRequest) {
+  const actor = requireAuth(req)
+  if (req.auth?.via !== 'session' || !req.auth.sessionId) throw new AliceError('FORBIDDEN', 'Open Alice in your browser to manage passkeys.')
+  return { actor, sessionId: req.auth.sessionId }
+}
+
 export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get('/auth/state', async () => ({
     bootstrapped: isBootstrapped(ctx),
     ...(emailAuthAvailable(ctx) ? { emailAuth: true } : {}),
     ...(usesVerifiedMembership(ctx) ? { verifiedMembership: true } : {}),
+    ...(usesVerifiedMembership(ctx) && passkeysAvailable(ctx) ? { passkeys: true } : {}),
   }))
 
   app.post('/auth/email/start', { config: authRateLimit(ctx) }, async (req, reply) => {
@@ -94,6 +115,50 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
     return { request: decideAccessRequest(ctx, requireAuth(req), id, decision) }
   })
 
+  app.post('/auth/passkey/sign-in/options', { config: authRateLimit(ctx) }, async (_req, reply) => {
+    const { token, options } = await authenticationOptions(ctx)
+    setPasskeyCookie(ctx, reply, token)
+    return options
+  })
+  app.post('/auth/passkey/sign-in/verify', { config: authRateLimit(ctx) }, async (req, reply) => {
+    const { credential } = parse(passkeyResponseInput, req.body)
+    const proof = await finishAuthentication(ctx, req.cookies[PASSKEY_COOKIE], credential as unknown as AuthenticationResponseJSON)
+    const { actor, session } = ctx.db.transaction(() => {
+      const actor = recordPasskeyUse(ctx, proof)
+      requireVerifiedPasskeyAccount(ctx, actor)
+      if (actor.isOwner) throw new AliceError('FORBIDDEN', 'Owner sign-in requires email verification as well.')
+      return { actor: getPublicActor(ctx.db, actor.id), session: createSession(ctx, actor.id) }
+    })()
+    reply.clearCookie(PASSKEY_COOKIE, { path: '/' })
+    setSessionCookie(ctx, reply, session)
+    return { actor, csrfToken: session.csrfToken }
+  })
+  app.post('/auth/passkey/register/options', { config: authRateLimit(ctx) }, async (req, reply) => {
+    const { actor, sessionId } = requireBrowserSession(req)
+    requireVerifiedPasskeyAccount(ctx, actor)
+    const { options, token } = await registrationOptions(ctx, { actorId: actor.id, name: actor.displayName, flow: 'register', binding: sessionId })
+    setPasskeyCookie(ctx, reply, token)
+    return options
+  })
+  app.post('/auth/passkey/register/verify', { config: authRateLimit(ctx) }, async (req, reply) => {
+    const { actor, sessionId } = requireBrowserSession(req)
+    const { credential, name } = parse(passkeyResponseInput.and(passkeyNameInput), req.body)
+    requireVerifiedPasskeyAccount(ctx, actor)
+    const registration = await finishRegistration(ctx, req.cookies[PASSKEY_COOKIE], credential as unknown as RegistrationResponseJSON, 'register', sessionId)
+    const result = mutate(ctx, actor, (m) => {
+      if (registration.actorId !== actor.id || !resolveSession(ctx, req.cookies[SESSION_COOKIE] ?? '')) throw new AliceError('UNAUTHENTICATED', 'Sign in again to add a passkey.')
+      return storePasskey(m, actor.id, name, registration)
+    })
+    reply.clearCookie(PASSKEY_COOKIE, { path: '/' })
+    return { passkey: result.value }
+  })
+  app.get('/auth/passkeys', async (req) => ({ items: listPasskeys(ctx, requireBrowserSession(req).actor) }))
+  app.delete('/auth/passkeys/:id', async (req, reply) => {
+    const { id } = parse(z.object({ id: z.string().min(1).max(1024) }), req.params)
+    revokePasskey(ctx, requireBrowserSession(req).actor, id)
+    return reply.status(204).send()
+  })
+
   app.post('/auth/bootstrap', { config: authRateLimit(ctx) }, async (req, reply) => {
     const input = parse(bootstrapInput, req.body)
     const actor = await bootstrapOwner(ctx, input)
@@ -113,6 +178,7 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
     if (req.auth?.clientSessionId) revokeCurrentClientSession(ctx, req.auth.actor, req.auth.clientSessionId)
     reply.clearCookie(SESSION_COOKIE, { path: '/' })
     reply.clearCookie(EMAIL_AUTH_COOKIE, { path: '/' })
+    reply.clearCookie(PASSKEY_COOKIE, { path: '/' })
     return { ok: true }
   })
 

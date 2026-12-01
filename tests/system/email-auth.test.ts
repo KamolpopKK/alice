@@ -140,6 +140,7 @@ describe('email OTP', () => {
     expect((await pending.client.get('/api/tasks')).status).toBe(401)
     expect((await pending.client.get('/api/documents')).status).toBe(401)
     expect((await pending.client.get('/api/access-requests')).status).toBe(401)
+    expect((await pending.client.post('/api/auth/passkey/register/options')).status).toBe(401)
     expect((await pending.client.post('/api/auth/join/session')).status).toBe(403)
     const decline = await rejected.client.post<{ request: { id: string } }>('/api/auth/join/request', { displayName: 'Declined Applicant' })
     expect((await owner.post(`/api/access-requests/${decline.body.request.id}`, { decision: 'rejected' })).body).toMatchObject({

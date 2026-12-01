@@ -59,6 +59,10 @@ People with the server URL can choose **Request access** and verify their email 
 Review requests under **Settings → Administration**. An applicant can check their own request
 status and enters Alice after the Owner approves it.
 
+Verified members can add passkeys under **Settings → Devices & Sessions** in a browser. Passkeys
+are tied to the server's public hostname. A member with a registered passkey can sign in when
+verification email delivery is unavailable.
+
 `compose.yaml` also reads these from `.env`:
 
 | Variable | Default | Notes |

@@ -11,6 +11,7 @@ import { isDesktop } from '../platform'
 import { useShellWorkspace } from '../shell/workspace'
 import { Badge, Banner, Button, Icon, LinkButton, SectionHeader, SegmentedControl, Skeleton, useTheme, type ThemePreference } from '../ui'
 import { useLocalWorkspace } from '../workspace-mode'
+import { Passkeys } from './passkeys'
 
 const AdminSection = lazy(() => import('./admin').then((m) => ({ default: m.AdminSection })))
 // เฉพาะ Alice Desktop: โหลดแยก เว็บไม่ต้องโหลดโค้ดฝั่ง native
@@ -200,6 +201,7 @@ function AgentsAndCli() {
 }
 
 function Devices() {
+  const { actor, passkeys } = useAuth()
   return (
     <div className="settings-stack">
       <p>Alice Desktop and the Alice CLI sign in through this browser. Approve a code they show, or end a session you no longer use.</p>
@@ -209,6 +211,7 @@ function Devices() {
         </LinkButton>
       </div>
       <ClientSessions title="Your signed-in devices" />
+      {!isDesktop && passkeys && actor?.emailVerified && <Passkeys />}
     </div>
   )
 }

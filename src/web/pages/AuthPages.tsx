@@ -85,7 +85,7 @@ export function EmailVerificationForm({ purpose, onVerified }: {
 }
 
 export function LoginPage() {
-  const { refresh, emailAuth } = useAuth()
+  const { refresh, emailAuth, passkeys } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const [username, setUsername] = useState('')
@@ -99,6 +99,12 @@ export function LoginPage() {
     () => client.auth.login({ username, password }),
     signedIn,
   )
+  const passkey = useSubmit(async () => {
+    const { browserSupportsWebAuthn, startAuthentication } = await import('@simplewebauthn/browser')
+    if (!browserSupportsWebAuthn()) throw new Error('Passkeys are unavailable in this browser. Try email sign-in.')
+    const optionsJSON = await client.auth.passkeySignInOptions()
+    return client.auth.verifyPasskeySignIn(await startAuthentication({ optionsJSON }))
+  }, signedIn)
   return (
     <AuthCard title="Sign in" voice="login">
       {emailAuth && verifyEmail ? <EmailVerificationForm purpose="sign-in" onVerified={async () => {
@@ -113,6 +119,10 @@ export function LoginPage() {
         </button>
       </form>}
       {emailAuth && <button type="button" onClick={() => setVerifyEmail(!verifyEmail)}>{verifyEmail ? 'Sign in with username' : 'Sign in with email'}</button>}
+      {passkeys && <form onSubmit={passkey.submit} className="stack">
+        <ErrorMessage error={passkey.error} />
+        <button type="submit" disabled={passkey.busy}>{passkey.busy ? 'Waiting for passkey…' : 'Sign in with a passkey'}</button>
+      </form>}
       {emailAuth && <Link to="/join" state={location.state}>Request access</Link>}
     </AuthCard>
   )

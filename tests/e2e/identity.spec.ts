@@ -71,7 +71,7 @@ test('owner sets up Alice, invites a teammate and creates an agent token', async
 
 test('an invited member confirms their email before creating an account', async ({ page }) => {
   const smtp = await startSmtp()
-  const server = await startApp({ env: smtp.env })
+  const server = await startApp({ env: { ...smtp.env, ALICE_HOST: 'localhost' } })
   try {
     const owner = await bootstrapOwner(server)
     const invite = await owner.post<{ url: string }>('/api/invites', { email: 'member@example.test' })
@@ -84,6 +84,22 @@ test('an invited member confirms their email before creating an account', async 
     await page.getByLabel('Display name').fill('Verified Member')
     await page.getByRole('button', { name: 'Create account' }).click()
     await expect(accountButton(page)).toBeVisible()
+    const webauthn = await page.context().newCDPSession(page)
+    await webauthn.send('WebAuthn.enable')
+    await webauthn.send('WebAuthn.addVirtualAuthenticator', {
+      options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+    })
+    await page.goto(new URL('/settings/devices', invite.body.url).href)
+    await page.getByLabel('Passkey name').fill('Test laptop')
+    await page.getByRole('button', { name: 'Add passkey' }).click()
+    await expect(page.getByText('Passkey added.', { exact: true })).toBeVisible()
+    await signOut(page)
+    smtp.setFailing(true)
+    await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
+    await expect(accountButton(page)).toBeVisible()
+    await page.goto(new URL('/settings/devices', invite.body.url).href)
+    await page.getByRole('button', { name: 'Remove Test laptop' }).click()
+    await expect(page.getByText('Passkey removed.', { exact: true })).toBeVisible()
   } finally {
     await server.stop()
     await smtp.stop()

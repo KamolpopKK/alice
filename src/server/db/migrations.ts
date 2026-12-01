@@ -763,6 +763,36 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX access_requests_email ON access_requests(workspace_id, email_key, created_at DESC);
     `,
   },
+  {
+    version: 24,
+    name: 'human_passkeys',
+    sql: `
+      CREATE TABLE human_passkeys (
+        id TEXT PRIMARY KEY,
+        actor_id TEXT NOT NULL REFERENCES actors(id),
+        user_handle TEXT NOT NULL,
+        public_key BLOB NOT NULL,
+        counter INTEGER NOT NULL,
+        transports TEXT NOT NULL,
+        name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        last_used_at TEXT,
+        revoked_at TEXT
+      ) STRICT;
+      CREATE INDEX human_passkeys_actor ON human_passkeys(actor_id);
+      CREATE TABLE webauthn_challenges (
+        token_hash TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        flow TEXT NOT NULL,
+        binding TEXT,
+        actor_id TEXT,
+        user_handle TEXT,
+        challenge TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX webauthn_challenges_expiry ON webauthn_challenges(expires_at);
+    `,
+  },
 ]
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version

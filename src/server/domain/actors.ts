@@ -20,9 +20,10 @@ interface ActorRow {
   created_at: string
   deactivated_at: string | null
   username: string | null
+  email_verified_at: string | null
 }
 
-const ACTOR_SELECT = `SELECT a.id, a.workspace_id, a.kind, a.display_name, a.is_owner, a.created_at, a.deactivated_at, c.username
+const ACTOR_SELECT = `SELECT a.id, a.workspace_id, a.kind, a.display_name, a.is_owner, a.created_at, a.deactivated_at, c.username, c.email_verified_at
   FROM actors a LEFT JOIN human_credentials c ON c.actor_id = a.id`
 
 export function toPublicActor(row: ActorRow): PublicActor {
@@ -32,6 +33,7 @@ export function toPublicActor(row: ActorRow): PublicActor {
     displayName: row.display_name,
     isOwner: row.is_owner === 1,
     username: row.username,
+    ...(row.email_verified_at ? { emailVerified: true } : {}),
     createdAt: row.created_at,
     deactivatedAt: row.deactivated_at,
   }

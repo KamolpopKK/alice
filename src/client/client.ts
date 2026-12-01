@@ -4,6 +4,7 @@ import type { DocumentBacklink, DocumentTopicMembership, listDocumentBacklinksIn
 import type { TopicDocumentPage, listTopicDocumentsInput, putTopicDocumentInput } from '../shared/contracts'
 import type { KnowledgeTopic, KnowledgeTopicResult, TopicMutationInput, createKnowledgeTopicInput, updateKnowledgeTopicInput, listKnowledgeTopicsInput } from '../shared/contracts'
 import * as z from 'zod'
+import type { AuthenticationResponseJSON, PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON, RegistrationResponseJSON } from '@simplewebauthn/browser'
 import type { SavedView, createSavedViewInput } from '../shared/saved-views'
 import type {
   ActivityEvent,
@@ -25,6 +26,7 @@ import type {
   InviteInfo,
   ListTasksInput,
   Page,
+  PasskeyInfo,
   Milestone,
   Project,
   ProjectMember,
@@ -197,7 +199,7 @@ export class AliceClient {
   }
 
   readonly auth = {
-    state: () => this.get<{ bootstrapped: boolean; emailAuth?: boolean; verifiedMembership?: boolean }>('/auth/state'),
+    state: () => this.get<{ bootstrapped: boolean; emailAuth?: boolean; verifiedMembership?: boolean; passkeys?: boolean }>('/auth/state'),
     me: () => this.get<{ actor: PublicActor; csrfToken: string | null; via?: string }>('/auth/me'),
     login: (input: In<typeof loginInput>) => this.call<SignedIn>('POST', '/auth/login', { body: input }),
     bootstrap: (input: In<typeof bootstrapInput>) => this.call<SignedIn>('POST', '/auth/bootstrap', { body: input }),
@@ -209,6 +211,13 @@ export class AliceClient {
     joinRequest: () => this.get<{ request: AccessRequest | null }>('/auth/join/request'),
     submitJoinRequest: (displayName: string) => this.call<{ request: AccessRequest }>('POST', '/auth/join/request', { body: { displayName } }),
     joinSession: () => this.call<SignedIn>('POST', '/auth/join/session', { body: {} }),
+    passkeySignInOptions: () => this.call<PublicKeyCredentialRequestOptionsJSON>('POST', '/auth/passkey/sign-in/options', { body: {} }),
+    verifyPasskeySignIn: (credential: AuthenticationResponseJSON) => this.call<SignedIn>('POST', '/auth/passkey/sign-in/verify', { body: { credential } }),
+    passkeyRegistrationOptions: () => this.call<PublicKeyCredentialCreationOptionsJSON>('POST', '/auth/passkey/register/options', { body: {} }),
+    registerPasskey: (name: string, credential: RegistrationResponseJSON) =>
+      this.call<{ passkey: PasskeyInfo }>('POST', '/auth/passkey/register/verify', { body: { credential, name } }),
+    passkeys: () => this.get<{ items: PasskeyInfo[] }>('/auth/passkeys'),
+    revokePasskey: (id: string) => this.call<void>('DELETE', `/auth/passkeys/${enc(id)}`),
     /** Rotates a native client's refresh credential. */
     refresh: (refreshToken: string) => this.call<ClientCredentials>('POST', '/auth/refresh', { body: { refreshToken } }),
     /** Revokes a session using only its refresh credential (always succeeds; reveals nothing). */

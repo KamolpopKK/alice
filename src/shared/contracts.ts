@@ -35,6 +35,16 @@ export interface AccessRequest {
   decidedAt: string | null
   decidedBy: string | null
 }
+export const passkeyNameInput = z.object({ name: z.string().trim().min(1).max(80) })
+export const passkeyResponseInput = z.object({
+  credential: z.looseObject({ id: z.string().min(1).max(1024), response: z.record(z.string(), z.unknown()) }),
+})
+export interface PasskeyInfo {
+  id: string
+  name: string
+  createdAt: string
+  lastUsedAt: string | null
+}
 export const createInviteInput = z.object({
   note: z.string().trim().max(200).default(''),
   expiresInHours: z.number().int().min(1).max(24 * 30).default(72),
@@ -52,6 +62,7 @@ export const createAgentInput = z.object({ displayName: displayNameSchema, token
 export const issueTokenInput = z.object({ name: tokenNameSchema })
 
 export interface PublicActor {
+  emailVerified?: boolean
   id: string
   kind: ActorKind
   displayName: string
