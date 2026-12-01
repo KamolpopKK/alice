@@ -70,8 +70,9 @@ export function EmailVerificationForm({ purpose, bootstrapToken, sendCode, verif
       <form onSubmit={send.submit} className="stack">
         {!addressless && <TextInput label="Email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required
           aria-invalid={send.error != null || undefined} aria-describedby={send.error != null ? fieldErrorId : undefined} />}
-        <AuthError error={send.error} context="email" id={fieldErrorId} />
+        {!addressless && <AuthError error={send.error} context="email" id={fieldErrorId} />}
         <button className="primary" type="submit" disabled={send.busy}>{send.busy ? 'Sending…' : 'Send code'}</button>
+        {addressless && <AuthError error={send.error} context="email" />}
         <AuthStatus>{send.busy ? 'Sending the code…' : ''}</AuthStatus>
       </form>
     )

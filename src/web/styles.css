@@ -1360,7 +1360,7 @@ main[data-offline] button[type='submit'] {
   margin: 0;
 }
 .auth-surface .auth-step-label {
-  margin: 0 0 4px;
+  margin: 16px 0 -10px;
   font-size: 0.85rem;
   font-weight: 600;
   color: var(--muted);
