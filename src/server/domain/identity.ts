@@ -186,6 +186,28 @@ export function revokeSession(ctx: AppContext, sessionId: string): void {
   ctx.db.prepare('UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL').run(nowIso(), sessionId)
 }
 
+export function revokeHumanSessions(m: Mutation, actorId: string, reason: string): void {
+  m.db.prepare('UPDATE sessions SET revoked_at = ? WHERE actor_id = ? AND revoked_at IS NULL').run(m.now, actorId)
+  m.db.prepare('UPDATE client_sessions SET revoked_at = ?, revoke_reason = ?, access_hash = NULL WHERE actor_id = ? AND workspace_id = ? AND revoked_at IS NULL')
+    .run(m.now, reason, actorId, m.workspaceId)
+  m.db.prepare("UPDATE device_authorizations SET status = 'denied', decided_at = ? WHERE actor_id = ? AND workspace_id = ? AND status IN ('pending', 'approved')")
+    .run(m.now, actorId, m.workspaceId)
+}
+
+export function revokeMemberAccess(ctx: AppContext, owner: Actor, memberId: string): PublicActor {
+  requireOwner(owner)
+  mutate(ctx, owner, (m) => {
+    const member = findActorRow(ctx.db, memberId)
+    if (!member || member.workspace_id !== m.workspaceId || member.kind !== 'human') throw new AliceError('NOT_FOUND', 'Member not found.')
+    if (member.is_owner) throw new AliceError('FORBIDDEN', 'The Owner account cannot be removed.')
+    if (member.deactivated_at) return
+    m.db.prepare('UPDATE actors SET deactivated_at = ?, updated_at = ? WHERE id = ?').run(m.now, m.now, memberId)
+    revokeHumanSessions(m, memberId, 'member_access_revoked')
+    m.record({ verb: 'member.access_revoked', resource: { type: 'actor', id: memberId } })
+  })
+  return getPublicActor(ctx.db, memberId)
+}
+
 export async function login(ctx: AppContext, input: z.infer<typeof loginInput>): Promise<{ actor: PublicActor; session: IssuedSession }> {
   const row = ctx.db
     .prepare(

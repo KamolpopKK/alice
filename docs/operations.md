@@ -59,6 +59,8 @@ email** and requesting a new code.
 People with the server URL can choose **Request access** and verify their email before submitting.
 Review requests under **Settings → Administration**. An applicant can check their own request
 status and enters Alice after the Owner approves it.
+The Owner can revoke a member’s access under **Settings → Administration → Members**. That
+ends their web, Desktop and CLI sessions and keeps their prior work and activity history.
 
 Verified members can add passkeys under **Settings → Devices & Sessions** in a browser. Passkeys
 are tied to the server's public hostname. A member with a registered passkey can sign in when

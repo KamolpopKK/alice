@@ -266,6 +266,7 @@ export class AliceClient {
 
   readonly actors = {
     list: () => this.get<{ items: PublicActor[] }>('/actors').then((r) => r.items),
+    revokeMember: (id: string) => this.call<{ actor: PublicActor }>('POST', `/members/${enc(id)}/revoke`, { body: {} }),
   }
 
   readonly agents = {

@@ -50,6 +50,7 @@ import {
   requireBootstrapToken,
   revokeAgentToken,
   revokeInvite,
+  revokeMemberAccess,
   revokeSession,
   resolveSession,
   rotateAgentToken,
@@ -267,6 +268,10 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
   app.get('/actors', async (req) => {
     requireAuth(req)
     return { items: listActors(ctx.db, ctx.workspaceId) }
+  })
+  app.post('/members/:id/revoke', async (req) => {
+    const { id } = parse(idParam, req.params)
+    return { actor: revokeMemberAccess(ctx, requireAuth(req), id) }
   })
   app.get('/agents', async (req) => ({ items: listAgents(ctx, requireAuth(req)) }))
   app.post('/agents', async (req, reply) => {

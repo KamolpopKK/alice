@@ -155,6 +155,49 @@ function AccessRequests() {
   )
 }
 
+function Members() {
+  const qc = useQueryClient()
+  const { actor } = useAuth()
+  const [selected, setSelected] = useState<PublicActor | null>(null)
+  const members = useQuery({ queryKey: ['actors'], queryFn: client.actors.list })
+  const revoke = useMutation({
+    mutationFn: client.actors.revokeMember,
+    onSuccess: async () => {
+      setSelected(null)
+      await qc.invalidateQueries({ queryKey: ['actors'] })
+      await qc.invalidateQueries({ queryKey: ['client-sessions'] })
+    },
+  })
+  const people = members.data?.filter((member) => member.kind === 'human' && member.id !== actor?.id) ?? []
+  return (
+    <section className="resource-panel" aria-labelledby="members-heading">
+      <SectionHeader title={<span id="members-heading">Members</span>} level={3} />
+      {members.error && <FieldMessage tone="error">{errorText(members.error)}</FieldMessage>}
+      {revoke.isSuccess && <p role="status">Member access revoked.</p>}
+      {members.isLoading ? <Skeleton lines={2} /> : people.length ? (
+        <ul>{people.map((member) => (
+          <li key={member.id}>
+            {member.displayName}{' '}
+            <Button size="sm" variant="ghost" onClick={() => { revoke.reset(); setSelected(member) }} aria-label={`Revoke access for ${member.displayName}`}>Revoke access</Button>
+          </li>
+        ))}</ul>
+      ) : <EmptyState title="No other members" />}
+      <ConfirmDialog
+        open={selected !== null}
+        onOpenChange={(open) => { if (!open) setSelected(null) }}
+        title={`Revoke access for ${selected?.displayName ?? 'this member'}?`}
+        confirmLabel="Revoke access"
+        destructive
+        busy={revoke.isPending}
+        error={revoke.error && <FieldMessage tone="error">{errorText(revoke.error)}</FieldMessage>}
+        onConfirm={() => { if (selected) revoke.mutate(selected.id) }}
+      >
+        Their active sessions end immediately. Their work and activity history stay in Alice.
+      </ConfirmDialog>
+    </section>
+  )
+}
+
 type Pending = { kind: 'deactivate'; agent: AgentRow } | { kind: 'revoke'; agent: AgentRow; token: AgentTokenInfo } | null
 
 function Agents() {
@@ -313,6 +356,7 @@ export function AdminSection() {
       <Banner tone="info">Only you, as the workspace owner, can see this section.</Banner>
       <Invites />
       <AccessRequests />
+      <Members />
       <Agents />
       <ClientSessions title="Desktop and CLI sessions" />
     </div>

@@ -118,6 +118,18 @@ describe('email OTP', () => {
     expect((await returning.client.post('/api/auth/email/session')).status).toBe(200)
     expect((await returning.client.get('/api/auth/me')).body).toMatchObject({ actor: { displayName: input.displayName } })
 
+    const actor = await returning.client.get<{ actor: { id: string } }>('/api/auth/me')
+    expect((await owner.post(`/api/members/${actor.body.actor.id}/revoke`)).status).toBe(200)
+    const later = new Database(path.join(app.dataDir, 'alice.db'))
+    try {
+      later.prepare('UPDATE email_auth_challenges SET issued_at = issued_at - 30001 WHERE email = ?').run('invited@example.test')
+    } finally {
+      later.close()
+    }
+    const revoked = await issue('invited@example.test', 'sign-in')
+    expect((await revoked.client.post('/api/auth/email/verify', { code: revoked.code })).status).toBe(200)
+    expect((await revoked.client.post('/api/auth/email/session')).status).toBe(403)
+
     const unknown = await issue('no-membership@example.test', 'sign-in')
     expect((await unknown.client.post('/api/auth/email/verify', { code: unknown.code })).status).toBe(200)
     expect((await unknown.client.post('/api/auth/email/session')).status).toBe(403)
