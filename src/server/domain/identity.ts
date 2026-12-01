@@ -19,7 +19,7 @@ import {
 import { newId, nowIso, randomBase32 } from '../ids'
 import { mutate, type Mutation } from './activity'
 import { type Actor, findActorRow, getPublicActor, requireOwner, toActor } from './actors'
-import { consumeEmailProof, emailAuthAvailable, verifiedEmail } from './email-auth'
+import { consumeEmailProof, emailAuthAvailable, verifiedEmail, verifiedEmailKey } from './email-auth'
 import { finishRegistration, storePasskey } from './passkeys'
 
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000
@@ -33,9 +33,23 @@ export function isBootstrapped(ctx: AppContext): boolean {
 }
 
 export function usesVerifiedMembership(ctx: AppContext): boolean {
-  return emailAuthAvailable(ctx) || !!ctx.db.prepare(
+  return ctx.config.requireVerifiedBootstrap || emailAuthAvailable(ctx) || !!ctx.db.prepare(
     'SELECT 1 FROM human_credentials c JOIN actors a ON c.actor_id = a.id WHERE a.workspace_id = ? AND c.email_verified_at IS NOT NULL LIMIT 1',
   ).get(ctx.workspaceId)
+}
+
+export function hasVerifiedOwner(ctx: AppContext): boolean {
+  return !!ctx.db.prepare(`SELECT 1 FROM human_credentials c JOIN actors a ON a.id = c.actor_id
+     WHERE a.workspace_id = ? AND a.is_owner = 1 AND c.email_verified_at IS NOT NULL`).get(ctx.workspaceId)
+}
+
+export function admissionOpen(ctx: AppContext): boolean {
+  return !ctx.config.pauseAccountEnrollment && emailAuthAvailable(ctx) &&
+    (!ctx.config.requireVerifiedBootstrap || hasVerifiedOwner(ctx))
+}
+
+export function requireOpenAdmission(ctx: AppContext): void {
+  if (!admissionOpen(ctx)) throw new AliceError('INVALID_STATE', 'Joining is unavailable. Contact the server administrator.')
 }
 
 function bootstrapFile(ctx: AppContext): string {
@@ -239,6 +253,7 @@ function toInviteInfo(row: InviteRow): InviteInfo {
 
 export function createInvite(ctx: AppContext, actor: Actor, input: z.infer<typeof createInviteInput>): { invite: InviteInfo; url: string; activityId: string | null } {
   requireOwner(actor)
+  if (usesVerifiedMembership(ctx)) requireOpenAdmission(ctx)
   const token = generateSecret(INVITE_PREFIX, 40)
   const { value, activityId } = mutate(ctx, actor, (m) => {
     const id = newId('inv')
@@ -281,6 +296,7 @@ export function checkInvite(ctx: AppContext, token: string): boolean {
 }
 
 export async function acceptInvite(ctx: AppContext, input: z.infer<typeof acceptInviteInput>): Promise<{ actor: PublicActor; session: IssuedSession }> {
+  if (ctx.config.pauseAccountEnrollment) throw new AliceError('INVALID_STATE', 'Joining is unavailable. Contact the server administrator.')
   if (usesVerifiedMembership(ctx)) throw new AliceError('UNAUTHENTICATED', 'Verify your email before accepting this invitation')
   if (!checkInvite(ctx, input.token)) throw new AliceError('UNAUTHENTICATED', INVALID_INVITE)
   const passwordHash = await hashPassword(input.password)
@@ -304,10 +320,11 @@ export async function acceptInvite(ctx: AppContext, input: z.infer<typeof accept
 }
 
 export function acceptVerifiedInvite(ctx: AppContext, input: z.infer<typeof acceptVerifiedInviteInput>, proofToken: string | undefined) {
+  requireOpenAdmission(ctx)
   const { value } = mutate(ctx, null, (m) => {
     const proof = verifiedEmail(ctx, proofToken, 'join')
     const row = m.db.prepare('SELECT * FROM invites WHERE workspace_id = ? AND token_hash = ?').get(m.workspaceId, sha256(input.token)) as InviteRow | undefined
-    if (!row || toInviteInfo(row).status !== 'pending' || (row.email && row.email.toLowerCase() !== proof.emailKey)) {
+    if (!row || toInviteInfo(row).status !== 'pending' || (row.email && verifiedEmailKey(row.email) !== proof.emailKey)) {
       throw new AliceError('UNAUTHENTICATED', INVALID_INVITE)
     }
     const id = addVerifiedHuman(m, { ...proof, displayName: input.displayName })

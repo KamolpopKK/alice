@@ -4,8 +4,8 @@ import type { AppContext } from '../context'
 import { newId } from '../ids'
 import { mutate } from './activity'
 import { type Actor, getPublicActor, requireOwner } from './actors'
-import { consumeEmailProof, verifiedEmail } from './email-auth'
-import { addVerifiedHuman, createSession, findVerifiedHuman } from './identity'
+import { consumeEmailProof, verifiedEmail, verifiedEmailKey } from './email-auth'
+import { addVerifiedHuman, createSession, findVerifiedHuman, requireOpenAdmission } from './identity'
 
 const SELECT_REQUEST = `
   SELECT id, email, display_name AS displayName, status, created_at AS createdAt,
@@ -23,6 +23,7 @@ export function getOwnRequest(ctx: AppContext, token: string | undefined): Acces
 }
 
 export function submitAccessRequest(ctx: AppContext, token: string | undefined, displayName: string): AccessRequest {
+  requireOpenAdmission(ctx)
   return mutate(ctx, null, (m) => {
     const proof = verifiedEmail(ctx, token, 'join')
     const existing = latestRequest(ctx, proof.emailKey)
@@ -51,7 +52,8 @@ export function decideAccessRequest(ctx: AppContext, actor: Actor, id: string, d
     if (request.status === decision) return request
     if (request.status !== 'pending') throw new AliceError('INVALID_STATE', 'This request already has a decision.')
     if (decision === 'approved') {
-      const emailKey = request.email.toLowerCase()
+      requireOpenAdmission(ctx)
+      const emailKey = verifiedEmailKey(request.email)
       const member = findVerifiedHuman(ctx, emailKey)
       const memberId = member?.id ?? addVerifiedHuman(m, { email: request.email, emailKey, displayName: request.displayName })
       m.record({ verb: 'access_request.approved', resource: { type: 'actor', id: memberId }, data: { displayName: request.displayName } })

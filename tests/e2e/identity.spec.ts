@@ -1,7 +1,7 @@
 import { accountButton, signOut } from './fixtures'
 import { test as base, expect } from '@playwright/test'
 import { startApp, type RunningApp } from '../helpers/app'
-import { bootstrapOwner, HttpClient } from '../helpers/client'
+import { bootstrapOwner, HttpClient, OWNER } from '../helpers/client'
 import { startSmtp } from '../helpers/smtp'
 import Database from 'better-sqlite3'
 import path from 'node:path'
@@ -178,7 +178,6 @@ test('Owner setup and new web sign-in require email plus a passkey', async ({ pa
     } finally {
       db.close()
     }
-    await page.getByRole('button', { name: 'Sign in with email' }).click()
     await page.getByLabel('Email', { exact: true }).fill(ownerAddress)
     await page.getByRole('button', { name: 'Send code' }).click()
     await expect(page.getByLabel('Verification code')).toBeVisible()
@@ -218,6 +217,50 @@ test('Owner setup and new web sign-in require email plus a passkey', async ({ pa
     const credentials = await native.post<ClientCredentials>('/client/v1/device/token', { deviceCode: started.body.deviceCode })
     expect(credentials.status).toBe(200)
     expect((await native.post('/client/v1/auth/refresh', { refreshToken: credentials.body.refreshToken })).status).toBe(200)
+  } finally {
+    await server.stop()
+    await smtp.stop()
+  }
+})
+
+test('an existing Owner migrates the same account before new members can join', async ({ page }) => {
+  const smtp = await startSmtp()
+  const legacy = await startApp()
+  const owner = await bootstrapOwner(legacy)
+  const previous = await owner.get<{ actor: { id: string } }>('/api/auth/me')
+  await legacy.stop()
+  const server = await startApp({
+    dataDir: legacy.dataDir, env: { ...smtp.env, ALICE_HOST: 'localhost', ALICE_REQUIRE_VERIFIED_BOOTSTRAP: 'true' },
+  })
+  const url = new URL(server.url)
+  url.hostname = 'localhost'
+  try {
+    await page.goto(url.href)
+    await expect(page.getByRole('link', { name: 'Request access' })).toHaveCount(0)
+    await page.getByLabel('Username').fill(OWNER.username)
+    await page.getByLabel('Password', { exact: true }).fill(OWNER.password)
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await expect(accountButton(page)).toBeVisible()
+    await page.goto(new URL('/settings/general', url).href)
+    await page.getByRole('link', { name: 'Update sign-in method' }).click()
+    const webauthn = await page.context().newCDPSession(page)
+    await webauthn.send('WebAuthn.enable')
+    await webauthn.send('WebAuthn.addVirtualAuthenticator', {
+      options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+    })
+    await page.getByLabel('Current password', { exact: true }).fill(OWNER.password)
+    await page.getByLabel('Email', { exact: true }).fill('legacy-owner@example.test')
+    await page.getByRole('button', { name: 'Send code' }).click()
+    await expect(page.getByLabel('Verification code')).toBeVisible()
+    await page.getByLabel('Verification code').fill(smtp.lastCode() ?? '')
+    await page.getByRole('button', { name: 'Verify email' }).click()
+    await page.getByRole('button', { name: 'Create Owner passkey' }).click()
+    await expect(page).toHaveURL(/\/settings\/general$/)
+    const migrated = await page.request.get(new URL('/api/auth/me', url).href)
+    expect(await migrated.json()).toMatchObject({ actor: { id: previous.body.actor.id, isOwner: true, emailVerified: true } })
+    const anon = new HttpClient(server.url)
+    expect((await anon.post('/api/auth/login', OWNER)).status).toBe(401)
+    expect((await anon.get('/api/auth/state')).body).toMatchObject({ admissionOpen: true, legacyPassword: false })
   } finally {
     await server.stop()
     await smtp.stop()

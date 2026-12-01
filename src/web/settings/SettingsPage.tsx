@@ -127,16 +127,19 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function General() {
-  const { actor } = useAuth()
+  const { actor, emailAuth } = useAuth()
   const ws = useShellWorkspace()
   return (
     <dl className="settings-facts">
       <Row label="Name">{actor?.displayName}</Row>
-      {actor?.username && <Row label="Username">{actor.username}</Row>}
+      {actor?.username && !actor.emailVerified && <Row label="Username">{actor.username}</Row>}
       <Row label="Role">{actor?.isOwner ? 'Workspace owner' : 'Member'}</Row>
       <Row label="Workspace">
         {ws.name} <Badge>{ws.kind === 'local' ? 'Local' : 'Remote'}</Badge>
       </Row>
+      {!isDesktop && ws.kind !== 'local' && emailAuth && actor && !actor.emailVerified && (
+        <Row label="Sign-in method"><Link to="/account/migrate">Update sign-in method</Link></Row>
+      )}
     </dl>
   )
 }

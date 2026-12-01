@@ -808,6 +808,11 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE client_sessions ADD COLUMN owner_verified INTEGER NOT NULL DEFAULT 0 CHECK(owner_verified IN (0, 1));
     `,
   },
+  {
+    version: 27,
+    name: 'email_challenge_binding',
+    sql: `ALTER TABLE email_auth_challenges ADD COLUMN binding TEXT;`,
+  },
 ]
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version

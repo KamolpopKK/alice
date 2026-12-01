@@ -20,6 +20,7 @@ export interface AliceConfig {
   cookieSecure: boolean
   bootstrapToken: string | null
   requireVerifiedBootstrap: boolean
+  pauseAccountEnrollment: boolean
   emailAuth?: EmailAuthConfig
   webDir: string
   /** Standalone agent tooling served under `/downloads/`. */
@@ -115,6 +116,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AliceConfig {
 
   const bootstrapToken = env.ALICE_BOOTSTRAP_TOKEN || null
   const requireVerifiedBootstrap = nodeEnv === 'production' || parseBool('ALICE_REQUIRE_VERIFIED_BOOTSTRAP', env.ALICE_REQUIRE_VERIFIED_BOOTSTRAP, problems)
+  const pauseAccountEnrollment = parseBool('ALICE_PAUSE_ACCOUNT_ENROLLMENT', env.ALICE_PAUSE_ACCOUNT_ENROLLMENT, problems)
   if (bootstrapToken !== null && bootstrapToken.length < 24) {
     problems.push('ALICE_BOOTSTRAP_TOKEN must be at least 24 characters (generate one with: openssl rand -hex 24)')
   }
@@ -171,6 +173,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AliceConfig {
     cookieSecure: resolvedPublicUrl.protocol === 'https:',
     bootstrapToken,
     requireVerifiedBootstrap,
+    pauseAccountEnrollment,
     ...(emailAuth ? { emailAuth } : {}),
     webDir: path.resolve(env.ALICE_WEB_DIR || path.join(packageRoot(), 'dist', 'web')),
     downloadsDir: path.resolve(env.ALICE_DOWNLOADS_DIR || path.join(packageRoot(), 'dist', 'downloads')),

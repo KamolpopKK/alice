@@ -30,16 +30,17 @@ function useSubmit<T>(fn: () => Promise<T>, onDone: (value: T) => void | Promise
   return { submit, error, busy }
 }
 
-export function EmailVerificationForm({ purpose, bootstrapToken, onVerified }: {
+export function EmailVerificationForm({ purpose, bootstrapToken, sendCode, onVerified }: {
   purpose: EmailAuthPurpose
   bootstrapToken?: string
+  sendCode?: (email: string) => Promise<unknown>
   onVerified: () => void | Promise<void>
 }) {
   const [email, setEmail] = useState('')
   const [code, setCode] = useState('')
   const [step, setStep] = useState<'email' | 'code' | 'verified'>('email')
   const send = useSubmit(
-    () => client.auth.startEmail({ email, purpose, bootstrapToken }),
+    () => sendCode ? sendCode(email) : client.auth.startEmail({ email, purpose, bootstrapToken }),
     () => {
       setCode('')
       setStep('code')
@@ -86,7 +87,7 @@ export function EmailVerificationForm({ purpose, bootstrapToken, onVerified }: {
 }
 
 export function LoginPage() {
-  const { refresh, emailAuth, passkeys } = useAuth()
+  const { refresh, emailAuth, passkeys, admissionOpen, legacyPassword } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const [username, setUsername] = useState('')
@@ -110,30 +111,30 @@ export function LoginPage() {
   }, signedIn)
   return (
     <AuthCard title="Sign in" voice="login">
-      {emailAuth && verifyEmail ? <EmailVerificationForm purpose="sign-in" onVerified={async () => {
+      {emailAuth && (verifyEmail || !legacyPassword) ? <EmailVerificationForm purpose="sign-in" onVerified={async () => {
         const result = await client.auth.emailSession()
         if ('passkeyRequired' in result) setOwnerPasskey(true)
         else await signedIn()
-      }} /> : <form onSubmit={submit} className="stack">
+      }} /> : legacyPassword ? <form onSubmit={submit} className="stack">
         <TextInput label="Username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required autoFocus />
         <PasswordInput label="Password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
         <ErrorMessage error={error} />
         <button className="primary" type="submit" disabled={busy}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
-      </form>}
-      {emailAuth && <button type="button" onClick={() => { setOwnerPasskey(false); setVerifyEmail(!verifyEmail) }}>{verifyEmail ? 'Sign in with username' : 'Sign in with email'}</button>}
+      </form> : <p role="status">Email verification is unavailable.</p>}
+      {emailAuth && legacyPassword && <button type="button" onClick={() => { setOwnerPasskey(false); setVerifyEmail(!verifyEmail) }}>{verifyEmail ? 'Sign in with username' : 'Sign in with email'}</button>}
       {passkeys && <form onSubmit={passkey.submit} className="stack">
         <ErrorMessage error={passkey.error} />
         <button type="submit" disabled={passkey.busy}>{passkey.busy ? 'Waiting for passkey…' : ownerPasskey ? 'Continue with your Owner passkey' : 'Sign in with a passkey'}</button>
       </form>}
-      {emailAuth && <Link to="/join" state={location.state}>Request access</Link>}
+      {admissionOpen && <Link to="/join" state={location.state}>Request access</Link>}
     </AuthCard>
   )
 }
 
 export function JoinPage() {
-  const { refresh, emailAuth } = useAuth()
+  const { refresh, admissionOpen } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
   const instance = useId()
@@ -157,10 +158,10 @@ export function JoinPage() {
   return (
     <AuthCard title="Request access" voice="invite">
       {!verified ? (
-        emailAuth ? <EmailVerificationForm purpose="join" onVerified={() => {
+        admissionOpen ? <EmailVerificationForm purpose="join" onVerified={() => {
           setVerification((value) => value + 1)
           setVerified(true)
-        }} /> : <p role="status">Email verification is unavailable. Contact the server administrator.</p>
+        }} /> : <p role="status">Joining is unavailable. Contact the server administrator.</p>
       ) : status.isPending ? (
         <p role="status">Checking your request…</p>
       ) : status.error ? (
@@ -229,6 +230,47 @@ function AccountFields(props: {
 export function SetupPage() {
   const { verifiedBootstrap } = useAuth()
   return verifiedBootstrap ? <VerifiedSetupPage /> : <LegacySetupPage />
+}
+
+export function MigrateAccountPage() {
+  const { refresh, actor, emailAuth } = useAuth()
+  const navigate = useNavigate()
+  const [password, setPassword] = useState('')
+  const [ownerEmailVerified, setOwnerEmailVerified] = useState(false)
+  const onComplete = async () => {
+    await refresh()
+    navigate('/settings/general', { replace: true })
+  }
+  const ownerMigration = useSubmit(async () => {
+    const { startRegistration } = await import('@simplewebauthn/browser')
+    const optionsJSON = await client.auth.migrationPasskeyOptions()
+    return client.auth.finishOwnerMigration(await startRegistration({ optionsJSON }))
+  }, onComplete)
+  return (
+    <AuthCard title="Update sign-in method" voice="setup" intro="Keep your Alice account and switch to verified email and passkeys.">
+      {!emailAuth || actor?.emailVerified ? <p role="status">Account migration is unavailable.</p> : ownerEmailVerified ? (
+        <form className="stack" onSubmit={ownerMigration.submit}>
+          <ErrorMessage error={ownerMigration.error} />
+          <button className="primary" type="submit" disabled={ownerMigration.busy}>Create Owner passkey</button>
+          <button type="button" onClick={() => setOwnerEmailVerified(false)} disabled={ownerMigration.busy}>Verify email again</button>
+        </form>
+      ) : <>
+        <PasswordInput label="Current password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" />
+        <EmailVerificationForm purpose="migrate" sendCode={(email) => {
+          if (!password) throw new Error('Enter your current Alice password first.')
+          return client.auth.startMigration(email, password)
+        }} onVerified={async () => {
+          setPassword('')
+          if (actor?.isOwner) setOwnerEmailVerified(true)
+          else {
+            await client.auth.finishMigration()
+            await onComplete()
+          }
+        }} />
+      </>}
+      <Link to="/settings/general">Back to settings</Link>
+    </AuthCard>
+  )
 }
 
 function VerifiedSetupPage() {
@@ -301,7 +343,7 @@ function LegacySetupPage() {
 
 export function InvitePage() {
   const { token = '' } = useParams()
-  const { refresh, verifiedMembership } = useAuth()
+  const { refresh, verifiedMembership, admissionOpen } = useAuth()
   const navigate = useNavigate()
   const check = useQuery({ queryKey: ['invite-check', token], queryFn: () => client.invites.check(token), retry: false })
   const [username, setUsername] = useState('')
@@ -320,6 +362,7 @@ export function InvitePage() {
   if (check.data && !check.data.valid) {
     return <AuthCard title="Invite unavailable" intro="This invite link is invalid, expired, or has already been used. Ask the workspace owner for a new one." />
   }
+  if (verifiedMembership && !admissionOpen) return <AuthCard title="Joining unavailable" intro="Contact the server administrator." />
   return (
     <AuthCard title="Join Alice" voice="invite" intro={verifiedMembership && !verified ? 'Verify your email to accept this invitation.' : 'Choose how your name appears to teammates and agents.'}>
       {verifiedMembership && !verified ? <EmailVerificationForm purpose="join" onVerified={() => setVerified(true)} /> : (

@@ -199,7 +199,7 @@ export class AliceClient {
   }
 
   readonly auth = {
-    state: () => this.get<{ bootstrapped: boolean; emailAuth?: boolean; verifiedMembership?: boolean; passkeys?: boolean; verifiedBootstrap?: boolean }>('/auth/state'),
+    state: () => this.get<{ bootstrapped: boolean; emailAuth?: boolean; verifiedMembership?: boolean; passkeys?: boolean; verifiedBootstrap?: boolean; admissionOpen?: boolean; legacyPassword?: boolean }>('/auth/state'),
     me: () => this.get<{ actor: PublicActor; csrfToken: string | null; via?: string }>('/auth/me'),
     login: (input: In<typeof loginInput>) => this.call<SignedIn>('POST', '/auth/login', { body: input }),
     bootstrap: (input: In<typeof bootstrapInput>) => this.call<SignedIn>('POST', '/auth/bootstrap', { body: input }),
@@ -219,6 +219,11 @@ export class AliceClient {
       this.call<PublicKeyCredentialCreationOptionsJSON>('POST', '/auth/bootstrap/passkey/options', { body: { bootstrapToken } }),
     bootstrapVerified: (bootstrapToken: string, displayName: string, credential: RegistrationResponseJSON) =>
       this.call<SignedIn>('POST', '/auth/bootstrap/passkey/verify', { body: { bootstrapToken, displayName, credential } }),
+    startMigration: (email: string, password: string) => this.call<{ sent: true }>('POST', '/auth/migrate/start', { body: { email, password } }),
+    finishMigration: () => this.call<SignedIn>('POST', '/auth/migrate/complete', { body: {} }),
+    migrationPasskeyOptions: () => this.call<PublicKeyCredentialCreationOptionsJSON>('POST', '/auth/migrate/passkey/options', { body: {} }),
+    finishOwnerMigration: (credential: RegistrationResponseJSON) =>
+      this.call<SignedIn>('POST', '/auth/migrate/passkey/verify', { body: { credential } }),
     passkeyRegistrationOptions: () => this.call<PublicKeyCredentialCreationOptionsJSON>('POST', '/auth/passkey/register/options', { body: {} }),
     registerPasskey: (name: string, credential: RegistrationResponseJSON) =>
       this.call<{ passkey: PasskeyInfo }>('POST', '/auth/passkey/register/verify', { body: { credential, name } }),

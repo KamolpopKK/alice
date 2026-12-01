@@ -17,6 +17,7 @@ services:
       ALICE_SMTP_URL: ${ALICE_SMTP_URL:-}
       ALICE_SMTP_FROM: ${ALICE_SMTP_FROM:-}
       ALICE_EMAIL_OTP_SECRET: ${ALICE_EMAIL_OTP_SECRET:-}
+      ALICE_PAUSE_ACCOUNT_ENROLLMENT: ${ALICE_PAUSE_ACCOUNT_ENROLLMENT:-false}
     volumes:
       - alice-data:/data
 

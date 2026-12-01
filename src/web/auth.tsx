@@ -11,6 +11,8 @@ interface AuthState {
   verifiedMembership: boolean
   passkeys: boolean
   verifiedBootstrap: boolean
+  admissionOpen: boolean
+  legacyPassword: boolean
   loading: boolean
   signOut: () => Promise<void>
   refresh: () => Promise<void>
@@ -44,6 +46,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     verifiedMembership: state.data?.verifiedMembership ?? false,
     passkeys: state.data?.passkeys ?? false,
     verifiedBootstrap: state.data?.verifiedBootstrap ?? false,
+    admissionOpen: state.data?.admissionOpen ?? false,
+    legacyPassword: state.data?.legacyPassword ?? true,
     loading: me.isLoading || state.isLoading,
     signOut: async () => {
       if (isDesktop) {

@@ -37,6 +37,7 @@ maintenance operations.
 | `ALICE_SMTP_URL` | — | SMTP connection URL for emailed verification codes. Use `smtps://` for implicit TLS or `smtp://` with required STARTTLS. |
 | `ALICE_SMTP_FROM` | — | Sender address for verification emails. |
 | `ALICE_EMAIL_OTP_SECRET` | — | Random server secret of at least 32 characters. Rotation invalidates outstanding codes. |
+| `ALICE_PAUSE_ACCOUNT_ENROLLMENT` | `false` | Pause invitations, new membership approvals and account migration while keeping existing sign-in methods available. |
 | `ALICE_MCP_RATE_LIMIT` | `600` | MCP requests per token per minute. |
 | `ALICE_CLIENT_RATE_LIMIT` | `1200` | Client API requests per session (Web, Desktop, CLI) per minute. |
 | `ALICE_DEVICE_RATE_LIMIT` | `60` | Device sign-in requests, polls and code checks per address per minute. |
@@ -65,6 +66,12 @@ ends their web, Desktop and CLI sessions and keeps their prior work and activity
 Verified members can add passkeys under **Settings → Devices & Sessions** in a browser. Passkeys
 are tied to the server's public hostname. A member with a registered passkey can sign in when
 verification email delivery is unavailable.
+
+On an existing installation, the Owner signs in with the old account and opens
+**Settings → General → Update sign-in method**. Confirm the current password, verify the email
+and create a passkey before opening enrollment. Other existing members can migrate individually
+from the same settings page. A successful migration preserves the account ID and history,
+ends its old sessions, and turns off password sign-in for that account.
 
 `compose.yaml` also reads these from `.env`:
 

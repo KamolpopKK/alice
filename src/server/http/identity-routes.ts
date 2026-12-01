@@ -17,6 +17,7 @@ import {
   passkeyResponseInput,
   bootstrapTokenInput,
   verifiedBootstrapInput,
+  startAccountMigrationInput,
 } from '../../shared/contracts'
 import type { AppContext } from '../context'
 import { getPublicActor, listActors } from '../domain/actors'
@@ -24,6 +25,7 @@ import { revokeCurrentClientSession } from '../domain/client-sessions'
 import { EMAIL_AUTH_COOKIE, EMAIL_AUTH_TTL_SECONDS, consumeEmailProof, emailAuthAvailable, startEmailAuth, verifiedEmail, verifyEmailAuth } from '../domain/email-auth'
 import { decideAccessRequest, finishAccessRequest, getOwnRequest, listAccessRequests, submitAccessRequest } from '../domain/access-requests'
 import { mutate } from '../domain/activity'
+import { accountMigrationEmail, finishAccountMigration, startAccountMigration } from '../domain/account-migration'
 import { AliceError } from '../../shared/errors'
 import {
   PASSKEY_COOKIE, PASSKEY_TTL_SECONDS, authenticationOptions, finishAuthentication, finishRegistration, listPasskeys,
@@ -32,6 +34,7 @@ import {
 import {
   acceptInvite,
   acceptVerifiedInvite,
+  admissionOpen,
   bootstrapOwner,
   finishVerifiedBootstrap,
   checkInvite,
@@ -48,6 +51,7 @@ import {
   usesVerifiedMembership,
   verifiedOwnerEmail,
   requireBootstrapToken,
+  requireOpenAdmission,
   revokeAgentToken,
   revokeInvite,
   revokeMemberAccess,
@@ -64,6 +68,10 @@ function setPasskeyCookie(ctx: AppContext, reply: FastifyReply, token: string): 
   reply.setCookie(PASSKEY_COOKIE, token, { path: '/', httpOnly: true, sameSite: 'strict', secure: ctx.config.cookieSecure, maxAge: PASSKEY_TTL_SECONDS })
 }
 
+function setEmailAuthCookie(ctx: AppContext, reply: FastifyReply, token: string): void {
+  reply.setCookie(EMAIL_AUTH_COOKIE, token, { path: '/', httpOnly: true, sameSite: 'strict', secure: ctx.config.cookieSecure, maxAge: EMAIL_AUTH_TTL_SECONDS })
+}
+
 function requireBrowserSession(req: FastifyRequest) {
   const actor = requireAuth(req)
   if (req.auth?.via !== 'session' || !req.auth.sessionId) throw new AliceError('FORBIDDEN', 'Open Alice in your browser to manage passkeys.')
@@ -77,19 +85,18 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
     ...(usesVerifiedMembership(ctx) ? { verifiedMembership: true } : {}),
     ...(usesVerifiedMembership(ctx) && passkeysAvailable(ctx) ? { passkeys: true } : {}),
     ...(ctx.config.requireVerifiedBootstrap ? { verifiedBootstrap: true } : {}),
+    ...(admissionOpen(ctx) ? { admissionOpen: true } : {}),
+    ...(usesVerifiedMembership(ctx) && !ctx.db.prepare(`SELECT 1 FROM human_credentials c JOIN actors a ON a.id = c.actor_id
+      WHERE a.workspace_id = ? AND a.deactivated_at IS NULL AND c.email_verified_at IS NULL LIMIT 1`).get(ctx.workspaceId) ? { legacyPassword: false } : {}),
   }))
 
   app.post('/auth/email/start', { config: authRateLimit(ctx) }, async (req, reply) => {
     const { email, purpose, bootstrapToken } = parse(startEmailAuthInput, req.body)
+    if (purpose === 'migrate') throw new AliceError('FORBIDDEN', 'Start migration from your signed-in account.')
+    if (purpose === 'join') requireOpenAdmission(ctx)
     if (purpose === 'bootstrap') requireBootstrapToken(ctx, bootstrapToken ?? '')
     const token = await startEmailAuth(ctx, email, purpose, req.ip)
-    reply.setCookie(EMAIL_AUTH_COOKIE, token, {
-      path: '/',
-      httpOnly: true,
-      sameSite: 'strict',
-      secure: ctx.config.cookieSecure,
-      maxAge: EMAIL_AUTH_TTL_SECONDS,
-    })
+    setEmailAuthCookie(ctx, reply, token)
     return reply.status(202).send({ sent: true })
   })
 
@@ -105,6 +112,42 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
     reply.clearCookie(EMAIL_AUTH_COOKIE, { path: '/' })
     setSessionCookie(ctx, reply, session)
     return { actor, csrfToken: session.csrfToken }
+  })
+  app.post('/auth/migrate/start', { config: authRateLimit(ctx) }, async (req, reply) => {
+    const { actor, sessionId } = requireBrowserSession(req)
+    const input = parse(startAccountMigrationInput, req.body)
+    const token = await startAccountMigration(ctx, actor, sessionId, { ...input, ip: req.ip })
+    setEmailAuthCookie(ctx, reply, token)
+    return reply.status(202).send({ sent: true })
+  })
+  app.post('/auth/migrate/complete', { config: authRateLimit(ctx) }, async (req, reply) => {
+    const { actor, sessionId } = requireBrowserSession(req)
+    const result = finishAccountMigration(ctx, actor, sessionId, req.cookies[EMAIL_AUTH_COOKIE])
+    reply.clearCookie(EMAIL_AUTH_COOKIE, { path: '/' })
+    setSessionCookie(ctx, reply, result.session)
+    return { actor: result.actor, csrfToken: result.session.csrfToken }
+  })
+  app.post('/auth/migrate/passkey/options', { config: authRateLimit(ctx) }, async (req, reply) => {
+    const { actor, sessionId } = requireBrowserSession(req)
+    if (!actor.isOwner) throw new AliceError('FORBIDDEN', 'Only Owner migration requires a passkey.')
+    const proof = accountMigrationEmail(ctx, actor, sessionId, req.cookies[EMAIL_AUTH_COOKIE])
+    const { options, token } = await registrationOptions(ctx, { actorId: actor.id, name: proof.email, flow: 'migrate', binding: proof.proofId })
+    setPasskeyCookie(ctx, reply, token)
+    return options
+  })
+  app.post('/auth/migrate/passkey/verify', { config: authRateLimit(ctx) }, async (req, reply) => {
+    const { actor, sessionId } = requireBrowserSession(req)
+    if (!actor.isOwner) throw new AliceError('FORBIDDEN', 'Only Owner migration requires a passkey.')
+    const { credential } = parse(passkeyResponseInput, req.body)
+    const emailToken = req.cookies[EMAIL_AUTH_COOKIE]
+    const proof = accountMigrationEmail(ctx, actor, sessionId, emailToken)
+    const registration = await finishRegistration(ctx, req.cookies[PASSKEY_COOKIE], credential as unknown as RegistrationResponseJSON, 'migrate', proof.proofId)
+    if (!resolveSession(ctx, req.cookies[SESSION_COOKIE] ?? '')) throw new AliceError('UNAUTHENTICATED', 'Sign in again to migrate your account.')
+    const result = finishAccountMigration(ctx, actor, sessionId, emailToken, registration)
+    reply.clearCookie(EMAIL_AUTH_COOKIE, { path: '/' })
+    reply.clearCookie(PASSKEY_COOKIE, { path: '/' })
+    setSessionCookie(ctx, reply, result.session)
+    return { actor: result.actor, csrfToken: result.session.csrfToken }
   })
 
   app.get('/auth/join/request', async (req) => ({ request: getOwnRequest(ctx, req.cookies[EMAIL_AUTH_COOKIE]) }))
