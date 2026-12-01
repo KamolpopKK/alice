@@ -22,10 +22,10 @@ import {
 } from '../../shared/contracts'
 import type { AppContext } from '../context'
 import { getPublicActor, listActors } from '../domain/actors'
+import { mutate } from '../domain/activity'
 import { revokeCurrentClientSession } from '../domain/client-sessions'
 import { EMAIL_AUTH_COOKIE, EMAIL_AUTH_TTL_SECONDS, consumeEmailProof, emailAuthAvailable, startEmailAuth, verifiedEmail, verifyEmailAuth } from '../domain/email-auth'
 import { decideAccessRequest, finishAccessRequest, getOwnRequest, listAccessRequests, submitAccessRequest } from '../domain/access-requests'
-import { mutate } from '../domain/activity'
 import { accountMigrationEmail, finishAccountMigration, startAccountMigration } from '../domain/account-migration'
 import { finishOwnerRecovery, proveOwnerRecoveryEmail, startOwnerRecoveryEmail } from '../domain/owner-recovery'
 import { AliceError } from '../../shared/errors'
@@ -43,6 +43,7 @@ import {
   createAgent,
   createInvite,
   createSession,
+  issueOwnerSession,
   deactivateAgent,
   isBootstrapped,
   issueAgentToken,
@@ -61,7 +62,8 @@ import {
   resolveSession,
   rotateAgentToken,
 } from '../domain/identity'
-import { authRateLimit, requireAuth, SESSION_COOKIE, setSessionCookie } from './auth'
+import { authRateLimit, browserContext, requireAuth, SESSION_COOKIE, setSessionCookie } from './auth'
+import { findTrust, touchTrust } from '../domain/trusted-browsers'
 import { parse } from './validate'
 
 const idParam = z.object({ id: z.string().min(1).max(64) })
@@ -168,7 +170,7 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
     const proof = accountMigrationEmail(ctx, actor, sessionId, emailToken)
     const registration = await finishRegistration(ctx, req.cookies[PASSKEY_COOKIE], credential as unknown as RegistrationResponseJSON, 'migrate', proof.proofId)
     if (!resolveSession(ctx, req.cookies[SESSION_COOKIE] ?? '')) throw new AliceError('UNAUTHENTICATED', 'Sign in again to migrate your account.')
-    const result = finishAccountMigration(ctx, actor, sessionId, emailToken, registration)
+    const result = finishAccountMigration(ctx, actor, sessionId, emailToken, registration, browserContext(req))
     reply.clearCookie(EMAIL_AUTH_COOKIE, { path: '/' })
     reply.clearCookie(PASSKEY_COOKIE, { path: '/' })
     setSessionCookie(ctx, reply, result.session)
@@ -201,10 +203,17 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
   app.post('/auth/passkey/sign-in/verify', { config: authRateLimit(ctx) }, async (req, reply) => {
     const { credential } = parse(passkeyResponseInput, req.body)
     const proof = await finishAuthentication(ctx, req.cookies[PASSKEY_COOKIE], credential as unknown as AuthenticationResponseJSON)
+    const browser = browserContext(req)
     const { actor, session } = ctx.db.transaction(() => {
       const actor = recordPasskeyUse(ctx, proof)
       requireVerifiedPasskeyAccount(ctx, actor)
-      if (actor.isOwner) throw new AliceError('FORBIDDEN', 'Owner sign-in requires email verification as well.')
+      if (actor.isOwner) {
+        // Owner ใช้ passkey อย่างเดียวได้เฉพาะ browser ที่เคยผ่านอีเมล + passkey แล้ว
+        const trust = findTrust(ctx.db, ctx.workspaceId, actor.id, browser.trustToken)
+        if (!trust || !browser.trustToken) throw new AliceError('FORBIDDEN', 'Owner sign-in requires email verification as well.')
+        touchTrust(ctx.db, trust.id, new Date().toISOString())
+        return { actor: getPublicActor(ctx.db, actor.id), session: { ...createSession(ctx, actor.id, 'passkey', trust.id), trustToken: browser.trustToken } }
+      }
       return { actor: getPublicActor(ctx.db, actor.id), session: createSession(ctx, actor.id, 'passkey') }
     })()
     reply.clearCookie(PASSKEY_COOKIE, { path: '/' })
@@ -221,12 +230,13 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
     const { credential } = parse(passkeyResponseInput, req.body)
     const { proof, actor } = verifiedOwnerEmail(ctx, req.cookies[EMAIL_AUTH_COOKIE], 'sign-in')
     const assertion = await finishAuthentication(ctx, req.cookies[PASSKEY_COOKIE], credential as unknown as AuthenticationResponseJSON, 'owner', proof.proofId)
-    const session = ctx.db.transaction(() => {
+    const browser = browserContext(req)
+    const { value: session } = mutate(ctx, null, (m) => {
       const verified = recordPasskeyUse(ctx, assertion)
       if (!verified.isOwner || verified.id !== actor.id) throw new AliceError('FORBIDDEN', 'Use a passkey for the verified Owner account.')
       consumeEmailProof(ctx, proof.proofId)
-      return createSession(ctx, actor.id, 'email-passkey')
-    })()
+      return issueOwnerSession(ctx, m, actor.id, browser)
+    })
     reply.clearCookie(EMAIL_AUTH_COOKIE, { path: '/' })
     reply.clearCookie(PASSKEY_COOKIE, { path: '/' })
     setSessionCookie(ctx, reply, session)
@@ -280,7 +290,7 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
     const emailToken = req.cookies[EMAIL_AUTH_COOKIE]
     const proof = verifiedEmail(ctx, emailToken, 'bootstrap')
     const registration = await finishRegistration(ctx, req.cookies[PASSKEY_COOKIE], input.credential as unknown as RegistrationResponseJSON, 'bootstrap', proof.proofId)
-    const { actor, session } = finishVerifiedBootstrap(ctx, input, emailToken, registration)
+    const { actor, session } = finishVerifiedBootstrap(ctx, input, emailToken, registration, browserContext(req))
     reply.clearCookie(EMAIL_AUTH_COOKIE, { path: '/' })
     reply.clearCookie(PASSKEY_COOKIE, { path: '/' })
     setSessionCookie(ctx, reply, session)

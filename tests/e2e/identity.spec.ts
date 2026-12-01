@@ -181,7 +181,12 @@ test('Owner setup, web sign-in and recovery require email plus a passkey', async
     await page.getByLabel('Passkey name').fill('Backup key')
     await page.getByRole('button', { name: 'Add passkey' }).click()
     await expect(page.getByRole('button', { name: 'Remove Backup key' })).toBeVisible()
+    // browser นี้ผ่านอีเมล + passkey แล้ว: ครั้งต่อไปใช้ passkey อย่างเดียว
     await signOut(page)
+    await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
+    await expect(accountButton(page)).toBeVisible()
+    await signOut(page)
+    await page.context().clearCookies({ name: 'alice_trusted_browser' })
     await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
     await expect(page.getByRole('alert').filter({ hasText: 'Owner sign-in requires email verification' })).toBeVisible()
 

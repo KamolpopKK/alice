@@ -4,7 +4,8 @@ import type { AppContext } from '../context'
 import { mutate } from './activity'
 import { findActorRow, getPublicActor, type Actor } from './actors'
 import { consumeEmailProof, emailAuthAvailable, startEmailAuth, verifiedEmail } from './email-auth'
-import { createSession, hasVerifiedOwner, revokeHumanSessions } from './identity'
+import { createSession, hasVerifiedOwner, issueOwnerSession, revokeHumanSessions } from './identity'
+import type { BrowserContext } from './trusted-browsers'
 import { finishRegistration, passkeysAvailable, storePasskey } from './passkeys'
 
 function requireLegacyAccount(ctx: AppContext, actor: Actor): { password_hash: string } {
@@ -34,7 +35,7 @@ export function accountMigrationEmail(ctx: AppContext, actor: Actor, sessionId: 
   return verifiedEmail(ctx, emailToken, 'migrate', sessionId)
 }
 
-export function finishAccountMigration(ctx: AppContext, actor: Actor, sessionId: string, emailToken: string | undefined, registration?: Awaited<ReturnType<typeof finishRegistration>>) {
+export function finishAccountMigration(ctx: AppContext, actor: Actor, sessionId: string, emailToken: string | undefined, registration?: Awaited<ReturnType<typeof finishRegistration>>, browser: BrowserContext = {}) {
   return mutate(ctx, actor, (m) => {
     const proof = accountMigrationEmail(ctx, actor, sessionId, emailToken)
     if (actor.isOwner && registration?.actorId !== actor.id) throw new AliceError('FORBIDDEN', 'The Owner must create a passkey before migrating.')
@@ -47,6 +48,6 @@ export function finishAccountMigration(ctx: AppContext, actor: Actor, sessionId:
     consumeEmailProof(ctx, proof.proofId)
     revokeHumanSessions(m, actor.id, 'account_migrated')
     m.record({ verb: 'account.migrated', resource: { type: 'actor', id: actor.id } })
-    return { actor: getPublicActor(ctx.db, actor.id), session: createSession(ctx, actor.id, actor.isOwner ? 'email-passkey' : 'email') }
+    return { actor: getPublicActor(ctx.db, actor.id), session: actor.isOwner ? issueOwnerSession(ctx, m, actor.id, browser) : createSession(ctx, actor.id, 'email') }
   }).value
 }

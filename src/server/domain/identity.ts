@@ -21,6 +21,7 @@ import { mutate, type Mutation } from './activity'
 import { type Actor, findActorRow, getPublicActor, requireOwner, toActor } from './actors'
 import { consumeEmailProof, emailAuthAvailable, verifiedEmail, verifiedEmailKey } from './email-auth'
 import { finishRegistration, storePasskey } from './passkeys'
+import { isTrustActive, trustOwnerBrowser, type BrowserContext } from './trusted-browsers'
 
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000
 const LAST_SEEN_RESOLUTION_MS = 5 * 60 * 1000
@@ -135,7 +136,7 @@ export function requireBootstrapToken(ctx: AppContext, token: string): void {
   }
 }
 
-export function finishVerifiedBootstrap(ctx: AppContext, input: { bootstrapToken: string; displayName: string }, emailToken: string | undefined, registration: Awaited<ReturnType<typeof finishRegistration>>) {
+export function finishVerifiedBootstrap(ctx: AppContext, input: { bootstrapToken: string; displayName: string }, emailToken: string | undefined, registration: Awaited<ReturnType<typeof finishRegistration>>, browser: BrowserContext = {}) {
   const { value } = mutate(ctx, null, (m) => {
     requireBootstrapToken(ctx, input.bootstrapToken)
     const proof = verifiedEmail(ctx, emailToken, 'bootstrap')
@@ -143,7 +144,7 @@ export function finishVerifiedBootstrap(ctx: AppContext, input: { bootstrapToken
     storePasskey(m, id, 'Primary passkey', registration)
     consumeEmailProof(ctx, proof.proofId)
     m.record({ verb: 'workspace.bootstrapped', resource: { type: 'actor', id } }, id)
-    return { actor: getPublicActor(ctx.db, id), session: createSession(ctx, id, 'email-passkey') }
+    return { actor: getPublicActor(ctx.db, id), session: issueOwnerSession(ctx, m, id, browser) }
   })
   fs.rmSync(bootstrapFile(ctx), { force: true })
   return value
@@ -155,13 +156,19 @@ export interface IssuedSession {
   token: string
   csrfToken: string
   expiresAt: string
+  /** Trusted-browser token the browser must keep (Owner sessions on a trusted browser). */
+  trustToken?: string
 }
 
 export type WebAuthMethod = 'legacy' | 'email' | 'passkey' | 'email-passkey'
 
-export function createSession(ctx: AppContext, actorId: string, method: WebAuthMethod = 'legacy'): IssuedSession {
+/**
+ * Issues a web session. A verified Owner needs email + passkey, or a passkey on a browser it already
+ * trusts (`trustedBrowserId`); the session is then bound to that trust and ends when it is revoked.
+ */
+export function createSession(ctx: AppContext, actorId: string, method: WebAuthMethod = 'legacy', trustedBrowserId: string | null = null): IssuedSession {
   const actor = findActorRow(ctx.db, actorId)
-  if (actor?.is_owner && actor.email_verified_at && method !== 'email-passkey') {
+  if (actor?.is_owner && actor.email_verified_at && method !== 'email-passkey' && !(method === 'passkey' && trustedBrowserId)) {
     throw new AliceError('FORBIDDEN', 'Owner sign-in requires email verification and a passkey.')
   }
   const token = generateSecret(SESSION_PREFIX, 48)
@@ -169,9 +176,15 @@ export function createSession(ctx: AppContext, actorId: string, method: WebAuthM
   const now = new Date()
   const expiresAt = new Date(now.getTime() + SESSION_TTL_MS).toISOString()
   ctx.db
-    .prepare('INSERT INTO sessions (id, token_hash, actor_id, csrf_token, created_at, last_seen_at, expires_at, auth_method) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(newId('ses'), sha256(token), actorId, csrfToken, now.toISOString(), now.toISOString(), expiresAt, method)
+    .prepare('INSERT INTO sessions (id, token_hash, actor_id, csrf_token, created_at, last_seen_at, expires_at, auth_method, trusted_browser_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(newId('ses'), sha256(token), actorId, csrfToken, now.toISOString(), now.toISOString(), expiresAt, method, trustedBrowserId)
   return { token, csrfToken, expiresAt }
+}
+
+/** Owner session after email + passkey: trusts (or re-trusts) this browser and binds the session to it. */
+export function issueOwnerSession(ctx: AppContext, m: Mutation, actorId: string, browser: BrowserContext): IssuedSession {
+  const trust = trustOwnerBrowser(m, actorId, browser)
+  return { ...createSession(ctx, actorId, 'email-passkey', trust.id), trustToken: trust.token }
 }
 
 export interface ResolvedSession {
@@ -184,12 +197,17 @@ export interface ResolvedSession {
 export function resolveSession(ctx: AppContext, token: string): ResolvedSession | null {
   if (!token.startsWith(SESSION_PREFIX)) return null
   const row = ctx.db
-    .prepare('SELECT id, actor_id, csrf_token, last_seen_at, expires_at, revoked_at, auth_method FROM sessions WHERE token_hash = ?')
-    .get(sha256(token)) as { id: string; actor_id: string; csrf_token: string; last_seen_at: string; expires_at: string; revoked_at: string | null; auth_method: WebAuthMethod } | undefined
+    .prepare('SELECT id, actor_id, csrf_token, last_seen_at, expires_at, revoked_at, auth_method, trusted_browser_id FROM sessions WHERE token_hash = ?')
+    .get(sha256(token)) as { id: string; actor_id: string; csrf_token: string; last_seen_at: string; expires_at: string; revoked_at: string | null; auth_method: WebAuthMethod; trusted_browser_id: string | null } | undefined
   if (!row || row.revoked_at || Date.parse(row.expires_at) <= Date.now()) return null
   const actorRow = findActorRow(ctx.db, row.actor_id)
   if (!actorRow || actorRow.deactivated_at || actorRow.workspace_id !== ctx.workspaceId) return null
-  if (actorRow.is_owner && actorRow.email_verified_at && row.auth_method !== 'email-passkey') return null
+  if (actorRow.is_owner && actorRow.email_verified_at) {
+    // Owner: session ที่ผูกกับ browser ที่เชื่อถือต้องยังไม่ถูกถอน; session สองขั้นแบบเก่า (ก่อนอัปเกรด) ใช้ได้จนหมดอายุ
+    if (row.trusted_browser_id) {
+      if (!['passkey', 'email-passkey'].includes(row.auth_method) || !isTrustActive(ctx.db, row.trusted_browser_id, row.actor_id)) return null
+    } else if (row.auth_method !== 'email-passkey') return null
+  }
   if (Date.now() - Date.parse(row.last_seen_at) > LAST_SEEN_RESOLUTION_MS) {
     ctx.db.prepare('UPDATE sessions SET last_seen_at = ? WHERE id = ?').run(nowIso(), row.id)
   }
