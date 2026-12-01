@@ -44,6 +44,12 @@ that keeps `minimum` unchanged does not require any client update.
 
 Agent tokens (`alice_at_…`) are refused on the Client API with `401 UNAUTHENTICATED`. Agents use MCP.
 
+In the browser, an approved member signs in with an emailed code or a passkey. New Owner sessions
+require both. The browser handles the Owner's additional verification when linking a new device.
+Native clients continue to call the same device authorization, token exchange and refresh endpoints.
+A membership revocation ends active browser and native sessions and prevents pending approvals
+from being exchanged.
+
 ## Resources
 
 All routes are below `/client/v1`. Bodies and queries use the shared zod schemas.

@@ -4,6 +4,10 @@ Alice Desktop and the `alice` CLI never ask for your Alice password. They sign i
 client shows a short code, you approve it in the web dashboard where you are already signed in, and the
 client receives its own session.
 
+The browser uses the selected server's account and membership. Complete any invitation or
+membership approval before approving the device. Members can sign in with an emailed code or a
+registered passkey. Owners who have migrated to the new sign-in methods use both.
+
 ## Flow
 
 1. The client calls `POST /client/v1/device/authorize` with `{ clientKind: "desktop" | "cli", clientName, deviceName, clientVersion }`.
@@ -60,6 +64,9 @@ recorded in the activity log as performed by you.
 
 A revoked session is rejected immediately. API calls return `401`, and an open `/client/v1/events` stream
 receives `event: unauthorized` and closes. Other sessions of the same person are not affected.
+
+If the Owner removes a member from the server, all of that member’s sessions end and any
+unexchanged device approval stops working. Their past work stays attributed to them.
 
 ## Rate limits and logs
 

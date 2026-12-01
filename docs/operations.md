@@ -84,6 +84,18 @@ passkey, Alice revokes the old passkeys and sessions. Sign in again with email a
 To cancel an unfinished recovery, stop the server and run `alice-server owner-recovery --cancel`.
 Email delivery must be available to complete recovery.
 
+In Compose, use the same data volume for the command and for the restarted server:
+
+```bash
+docker compose stop alice
+docker compose run --rm alice alice-server owner-recovery
+docker compose start alice
+```
+
+Have the operator read the token file from the server and deliver it to the Owner privately.
+Store an independent backup passkey under **Settings → Devices & Sessions** so the Owner can
+replace a lost primary passkey without taking the server offline.
+
 `compose.yaml` also reads these from `.env`:
 
 | Variable | Default | Notes |
@@ -210,6 +222,7 @@ Server lifecycle and database operations belong to `alice-server`:
 |---|---|
 | `alice-server serve` | Run the web, Client API and MCP server |
 | `alice-server migrate` | Apply pending migrations and exit |
+| `alice-server owner-recovery [--cancel]` | Open or cancel Owner recovery from the stopped server |
 | `alice-server version [--json]` | Server version, Client API range, MCP contract and schema version |
 | `alice-server backup` / `restore` / `export` / `purge` | See the sections below |
 
@@ -247,7 +260,21 @@ pre-migration backup before opening a Local workspace. Server operators should t
 in step 1. A failed migration is transactional and can be retried; do not run an older build against the
 newer schema.
 
+**Authentication rollout.** Back up and rehearse restore on a stopped disposable instance before
+opening enrollment. Use a stable HTTPS hostname and configure SMTP before attempting Owner
+migration. Confirm the Owner can receive a code and complete a fresh sign-in with their passkey.
+Then test a new member invitation or access request and the account migration path. If SMTP is
+failing, members with an existing passkey can continue to sign in. New applicants and Owners who
+need a new session must wait until email delivery is restored.
+
+Set `ALICE_PAUSE_ACCOUNT_ENROLLMENT=true` and restart to pause new admissions and account migration
+while investigating an issue. Existing accounts continue to use their current sign-in methods.
+
 ## Rollback
+
+For authentication rollout issues, pause enrollment first and fix forward on the current schema.
+Restoring a pre-upgrade backup returns the database to that snapshot. Assess any work written
+after the snapshot before choosing a restore.
 
 Migrations are forward-only. To roll back, set `ALICE_VERSION` back to the previous version and restore
 the backup taken in step 1 of the upgrade:

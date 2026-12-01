@@ -299,6 +299,11 @@ Add your team's server address in Desktop and click **Sign in with browser**. Th
 code-signed yet, so SmartScreen may say *Windows protected your PC*: click **More info**, then
 **Run anyway**.
 
+Open a team invitation or choose **Request access** on the server's sign-in page. Verify your email
+first. An invitation grants access after verification, and a request waits for the Owner's decision.
+Once admitted, use an emailed code or add a passkey in **Settings → Devices & Sessions**.
+Owners use both methods when they sign in.
+
 **`alice` command and AI agents:** open your team's Alice and go to **Agents**. It shows the install
 commands for the CLI, the agent skills and MCP, with your server's address filled in, and a prompt you
 can paste into your agent to set itself up. The CLI needs Node.js 22 or later.
