@@ -13,6 +13,8 @@ let app: RunningApp
 let base: URL
 let joinUrl: string
 let inviteUrl: string
+let fresh: RunningApp
+let setupUrl: string
 
 test.beforeAll(async () => {
   smtp = await startSmtp()
@@ -24,9 +26,14 @@ test.beforeAll(async () => {
   joinUrl = new URL('/join', base).href
   const invite = await owner.post<{ invite: Contract.InviteInfo; url: string }>('/api/invites', { email: 'invitee@example.test' })
   inviteUrl = invite.body.url
+  fresh = await startApp({ env: verifiedAuthEnv(smtp.env) })
+  const freshBase = new URL(fresh.url)
+  freshBase.hostname = 'localhost'
+  setupUrl = new URL('/setup', freshBase).href
 })
 test.afterAll(async () => {
   await app?.stop()
+  await fresh?.stop()
   await smtp?.stop()
 })
 
@@ -50,6 +57,8 @@ async function expectTidyLayout(page: Page, label: string) {
         const a = items[i]
         const b = items[j]
         if (a.el.contains(b.el) || b.el.contains(a.el)) continue
+        // ปุ่มแสดง/ซ่อนรหัสถูกออกแบบให้อยู่ในช่องของตัวเอง
+        if (a.el.closest('.secret-field') && a.el.closest('.secret-field') === b.el.closest('.secret-field')) continue
         const overlapX = Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left)
         const overlapY = Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top)
         if (overlapX > 1 && overlapY > 1) found.push(`${a.el.textContent?.trim().slice(0, 30) || a.el.tagName} × ${b.el.textContent?.trim().slice(0, 30) || b.el.tagName}`)
@@ -123,7 +132,7 @@ test('email and code errors sit under their fields and are tied to them', async 
 })
 
 for (const scheme of ['light', 'dark'] as const) {
-  test(`sign in, request access and invite hold their layout from 320 px (${scheme})`, async ({ browser }) => {
+  test(`sign-in, join, invite, recovery and setup pages hold their layout from 320 px (${scheme})`, async ({ browser }) => {
     test.setTimeout(90_000)
     for (const width of [320, 768, 1280]) {
       const { context, page } = await openPage(browser, scheme, width)
@@ -139,7 +148,16 @@ for (const scheme of ['light', 'dark'] as const) {
         await page.goto(inviteUrl)
         await expect(page.getByRole('heading', { name: 'Join Alice' })).toBeVisible()
         await expectTidyLayout(page, `invite ${scheme} ${width}`)
+        await page.goto(new URL('/owner-recovery', base).href)
+        await expect(page.getByText('Step 1 of 2')).toBeVisible()
+        await expectTidyLayout(page, `recovery ${scheme} ${width}`)
+        await page.goto(setupUrl)
+        await expect(page.getByRole('heading', { name: 'Set up Alice' })).toBeVisible()
+        await expectTidyLayout(page, `setup ${scheme} ${width}`)
         if (width === 320) {
+          await audit(page, `setup ${scheme}`)
+          await page.goto(new URL('/owner-recovery', base).href)
+          await audit(page, `recovery ${scheme}`)
           await audit(page, `invite ${scheme}`)
           await page.goto(joinUrl)
           await audit(page, `join ${scheme}`)

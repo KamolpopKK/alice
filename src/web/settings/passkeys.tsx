@@ -4,7 +4,8 @@ import { client } from '../api'
 import type { TrustedBrowserInfo } from '../../shared/contracts'
 import { useAuth } from '../auth'
 import { ErrorMessage, formatDate } from '../components/ui'
-import { Button, ConfirmDialog, SectionHeader, TextField } from '../ui'
+import { Button, ConfirmDialog, FieldMessage, SectionHeader, TextField } from '../ui'
+import { authErrorMessage, PasskeysUnsupportedError } from '../auth-ui/authErrors'
 
 export function Passkeys() {
   const [name, setName] = useState('')
@@ -14,7 +15,7 @@ export function Passkeys() {
   const add = useMutation({
     mutationFn: async () => {
       const { browserSupportsWebAuthn, startRegistration } = await import('@simplewebauthn/browser')
-      if (!browserSupportsWebAuthn()) throw new Error('This browser does not support passkeys.')
+      if (!browserSupportsWebAuthn()) throw new PasskeysUnsupportedError()
       const optionsJSON = await client.auth.passkeyRegistrationOptions()
       return client.auth.registerPasskey(name, await startRegistration({ optionsJSON }))
     },
@@ -28,7 +29,9 @@ export function Passkeys() {
         <TextField label="Passkey name" value={name} onChange={(event) => setName(event.target.value)} maxLength={80} required />
         <Button type="submit" variant="primary" loading={add.isPending}>Add passkey</Button>
       </form>
-      <ErrorMessage error={entries.error ?? add.error ?? revoke.error} />
+      <ErrorMessage error={entries.error} />
+      {add.error != null && <FieldMessage tone="error">{authErrorMessage(add.error, 'passkey-create')}</FieldMessage>}
+      {revoke.error != null && <FieldMessage tone="error">{authErrorMessage(revoke.error)}</FieldMessage>}
       {add.isSuccess && <p role="status">Passkey added.</p>}
       {revoke.isSuccess && <p role="status">Passkey removed.</p>}
       <ul>

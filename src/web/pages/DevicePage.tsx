@@ -9,6 +9,7 @@ import { Banner, Button, FieldMessage, Skeleton, TextField } from '../ui'
 import { ClientSessions } from '../components/ClientSessions'
 import { useAuth } from '../auth'
 import { EmailVerificationForm } from './AuthPages'
+import { authErrorMessage, PasskeysUnsupportedError } from '../auth-ui/authErrors'
 
 const KIND_LABEL = { desktop: 'Alice Desktop', cli: 'Alice CLI' } as const
 
@@ -27,7 +28,8 @@ export function DevicePage() {
   const approve = useMutation({
     mutationFn: async () => {
       if (!ownerNeedsProof) return client.device.approve(code)
-      const { startAuthentication } = await import('@simplewebauthn/browser')
+      const { startAuthentication, browserSupportsWebAuthn } = await import('@simplewebauthn/browser')
+      if (!browserSupportsWebAuthn()) throw new PasskeysUnsupportedError()
       const optionsJSON = await client.device.ownerPasskeyOptions(code)
       return client.device.approveOwner(code, await startAuthentication({ optionsJSON }))
     },
@@ -96,6 +98,11 @@ export function DevicePage() {
             <dd>{formatDate(lookup.data.expiresAt)}</dd>
           </dl>
           <Banner tone="warning">Only approve if you started this sign-in yourself and the code matches the one on your device.</Banner>
+          {ownerNeedsProof && verifyOwnerFor === code && (
+            <p className="ui-text-muted device-step" role="status">
+              {verifiedOwnerFor === code ? 'Step 2 of 2 · Approve with your passkey.' : 'Step 1 of 2 · Confirm your Owner email for this approval.'}
+            </p>
+          )}
           {ownerNeedsProof && verifyOwnerFor === code && verifiedOwnerFor !== code && (
             <EmailVerificationForm key={code} purpose="device" onVerified={() => setVerifiedOwnerFor(code)} />
           )}
@@ -109,7 +116,8 @@ export function DevicePage() {
               Deny
             </Button>
           </div>
-          {(approve.error || deny.error) && <FieldMessage tone="error">{errorText(approve.error ?? deny.error)}</FieldMessage>}
+          {approve.error != null && <FieldMessage tone="error">{authErrorMessage(approve.error, ownerNeedsProof ? 'passkey-approve' : 'form')}</FieldMessage>}
+          {deny.error != null && <FieldMessage tone="error">{authErrorMessage(deny.error)}</FieldMessage>}
           {ownerNeedsProof && approve.error && <Button variant="ghost" onClick={() => {
             approve.reset()
             setVerifiedOwnerFor(null)

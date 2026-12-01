@@ -1,5 +1,5 @@
 import { accountButton, signOut } from './fixtures'
-import { test as base, expect } from '@playwright/test'
+import { test as base, expect, type Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { runCli, startApp, type RunningApp } from '../helpers/app'
 import { bootstrapOwner, HttpClient, OWNER } from '../helpers/client'
@@ -154,6 +154,11 @@ test('a verified applicant waits for the Owner to approve access', async ({ page
   }
 })
 
+async function auditAuth(page: Page, label: string) {
+  const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
+  expect(result.violations.map((v) => `${label}: ${v.id} — ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([])
+}
+
 test('Owner setup, web sign-in and recovery require email plus a passkey', async ({ page }) => {
   const smtp = await startSmtp()
   const env = { ...smtp.env, ALICE_HOST: 'localhost', ALICE_REQUIRE_VERIFIED_BOOTSTRAP: 'true' }
@@ -169,6 +174,8 @@ test('Owner setup, web sign-in and recovery require email plus a passkey', async
     })
     const main = await addAuthenticator()
     await page.goto(url.href)
+    await expect(page.getByText('Step 1 of 2')).toBeVisible()
+    await auditAuth(page, 'setup step 1')
     await page.getByLabel('Bootstrap token', { exact: true }).fill(server.env.ALICE_BOOTSTRAP_TOKEN)
     await page.getByLabel('Email', { exact: true }).fill(ownerAddress)
     await page.getByRole('button', { name: 'Send code' }).click()
@@ -176,6 +183,8 @@ test('Owner setup, web sign-in and recovery require email plus a passkey', async
     await page.getByLabel('Verification code').fill(smtp.lastCode() ?? '')
     await page.getByRole('button', { name: 'Verify email' }).click()
     expect((await page.request.get(new URL('/api/auth/me', url).href)).status()).toBe(401)
+    await expect(page.getByText('Step 2 of 2')).toBeVisible()
+    await auditAuth(page, 'setup step 2')
     await page.getByLabel('Display name').fill('Verified Owner')
     await page.getByRole('button', { name: 'Create Owner passkey' }).click()
     await expect(accountButton(page)).toBeVisible()
@@ -202,6 +211,7 @@ test('Owner setup, web sign-in and recovery require email plus a passkey', async
     // เลิกจำ browser นี้: passkey ก่อน แล้วต่อด้วยรหัสอีเมลในการ์ดเดียวกัน
     await accountButton(page).click()
     await page.getByRole('menuitem', { name: 'Sign out and forget this browser' }).click()
+    await expect(page.getByRole('button', { name: 'Sign in with a passkey', exact: true })).toBeVisible()
     expect((await page.context().cookies()).some((cookie) => cookie.name === 'alice_trusted_browser')).toBe(false)
     await page.getByRole('button', { name: 'Sign in with a passkey', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Confirm your email' })).toBeVisible()
@@ -277,11 +287,14 @@ test('Owner setup, web sign-in and recovery require email plus a passkey', async
     allowResend()
     await page.goto(started.body.verificationUriComplete)
     await page.getByRole('button', { name: 'Verify Owner email' }).click()
+    await expect(page.getByText('Step 1 of 2 · Confirm your Owner email for this approval.')).toBeVisible()
     await page.getByLabel('Email', { exact: true }).fill(ownerAddress)
     await page.getByRole('button', { name: 'Send code' }).click()
     await expect(page.getByLabel('Verification code')).toBeVisible()
     await page.getByLabel('Verification code').fill(smtp.lastCode() ?? '')
     await page.getByRole('button', { name: 'Verify email' }).click()
+    await expect(page.getByText('Step 2 of 2 · Approve with your passkey.')).toBeVisible()
+    await auditAuth(page, 'device approval step 2')
     await page.getByRole('button', { name: 'Approve with passkey' }).click()
     await expect(page.getByRole('heading', { name: 'Approved' })).toBeVisible()
     const credentials = await native.post<ClientCredentials>('/client/v1/device/token', { deviceCode: started.body.deviceCode })
@@ -326,14 +339,23 @@ test('Owner setup, web sign-in and recovery require email plus a passkey', async
     await webauthn.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId: backup.authenticatorId })
     await addAuthenticator()
     await page.goto(new URL('/owner-recovery', recoveryUrl).href)
+    await expect(page.getByText('Step 1 of 2')).toBeVisible()
+    await expect(page.locator('.auth-surface')).toContainText('run alice-server owner-recovery to get a one-time recovery token')
+    await page.getByRole('button', { name: 'Send code' }).click()
+    await expect(page.getByRole('alert')).toHaveText('Enter the recovery token from the server first.')
+    await auditAuth(page, 'recovery step 1 error')
     await page.getByLabel('Owner recovery token', { exact: true }).fill(recoveryToken)
     await page.getByRole('button', { name: 'Send code' }).click()
     await expect(page.getByLabel('Verification code')).toBeVisible()
     expect(smtp.messages.at(-1)?.includes(ownerAddress)).toBe(true)
     await page.getByLabel('Verification code').fill(smtp.lastCode() ?? '')
     await page.getByRole('button', { name: 'Verify email' }).click()
+    await expect(page.getByText('Step 2 of 2')).toBeVisible()
+    await auditAuth(page, 'recovery step 2')
     await page.getByRole('button', { name: 'Replace Owner passkey' }).click()
-    await expect(page.getByText('Passkey replaced. Sign in with your email and the new passkey.')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Owner access recovered' })).toBeVisible()
+    await expect(page.locator('.auth-surface').getByRole('status')).toContainText('sign in with the new passkey and confirm your email once more')
+    await auditAuth(page, 'recovered')
     expect((await previous.get('/api/auth/me')).status).toBe(401)
     expect((await anon.get('/api/auth/me')).status).toBe(401)
     expect((await anon.post('/api/auth/recovery/start', { recoveryToken })).status).toBe(401)

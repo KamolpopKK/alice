@@ -1365,3 +1365,8 @@ main[data-offline] button[type='submit'] {
   font-weight: 600;
   color: var(--muted);
 }
+.auth-surface .auth-primary-link {
+  display: block;
+  margin-top: 12px;
+  font-weight: 600;
+}
