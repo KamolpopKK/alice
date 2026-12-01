@@ -1,7 +1,7 @@
 ---
 name: alice-setup
 description: Prepare a new or existing project for verifiable coding-agent work. Inspect existing tools, agree setup one topic at a time, present a project-specific guide and change proposal, then apply only the changes the user confirms. Works without an Alice board; not for installing Alice itself or broad product refactoring.
-version: 0.2.12
+version: 0.2.13
 ---
 
 # Preparing a project with alice-setup

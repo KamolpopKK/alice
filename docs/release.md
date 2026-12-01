@@ -1,3 +1,20 @@
+# Alice 0.2.13 — Verified sign-in, and a passkey alone on trusted browsers
+
+- **Verified membership.** With SMTP and HTTPS configured, people confirm their email with a one-time
+  code. Invitations are bound to a verified address, **Request access** waits for the Owner's
+  approval, and members can sign in with a passkey even when email is down.
+- **Owner sign-in without the repeat email.** On a new browser the Owner uses a passkey and then
+  **Confirm your email — Step 2 of 2**; that browser is trusted, so next time the passkey alone is
+  enough. **Sign out and forget this browser** and **Settings → Devices & Sessions → Trusted browsers**
+  undo it at once. Recovery and an email change clear all trust. Desktop/CLI approvals still ask for
+  both proofs.
+- **Recovery and migration.** `alice-server owner-recovery` replaces lost Owner passkeys; existing
+  accounts move to verified email in place under **Update sign-in method**.
+- **Clearer sign-in pages.** Errors next to their cause in plain language, "Step n of m" on multi-step
+  flows, and a WCAG 2.2 AA audit on every page from 320 px, light and dark.
+- Additive migrations; open sessions keep working. Back up first, then follow **Authentication rollout**
+  in `docs/operations.md`. All eight skills advance to 0.2.13.
+
 # Alice 0.2.12 — Guided project setup and lint checks
 
 - **`alice-setup`.** Prepare a project for coding agents with an inspection, topic-by-topic setup
