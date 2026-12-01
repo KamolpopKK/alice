@@ -56,7 +56,8 @@ This list covers what only a real machine can show.
 11. **Update.** Install the next build over this one through the updater, then:
     - `alice doctor` shows the new runtime as current and the old one as previous;
     - a pre-migration backup exists when the schema changed;
-    - no Keychain prompt appears for Local workspaces;
+    - no Keychain prompt appears for Local workspaces or Remote sign-ins (the first update from 0.2.13
+      or earlier may ask once while it moves Remote sign-ins to `alice-desktop-keychain`);
     - Remote sign-ins are kept.
 
 ## Delete and uninstall

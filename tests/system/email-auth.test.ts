@@ -76,7 +76,8 @@ describe('email OTP', () => {
       expect(response.status).toBe(503)
       expect(response.body).toMatchObject({ error: { code: 'EMAIL_AUTH_UNAVAILABLE' } })
       expect(response.headers.getSetCookie()).toEqual([])
-      expect(app.output()).toContain('alice.email_verification.delivery_failed')
+      // log มาจาก process ของ server จึงอาจถึงหลัง HTTP response เล็กน้อยเมื่อเครื่องโหลดหนัก
+      await expect.poll(() => app.output(), { timeout: 5_000 }).toContain('alice.email_verification.delivery_failed')
       expect(app.output()).not.toContain('Synthetic SMTP delivery failure')
       expect(app.output()).not.toContain('failure@example.test')
     } finally {

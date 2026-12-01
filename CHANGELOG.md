@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixed
+
+- **No Keychain prompt after a Desktop update on macOS.** Remote sign-ins are now kept in the Keychain
+  through the system `security` tool, as Local workspaces already were. Before, macOS tied each stored
+  sign-in to the exact app build and asked for access again after every update. The first launch of
+  this version moves existing sign-ins and may ask one last time.
+
 ## 0.2.13 — 2026-12-01
 
 ### Added
