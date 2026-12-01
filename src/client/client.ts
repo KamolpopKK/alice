@@ -93,6 +93,8 @@ export type CompletionResult = TaskResult & { comment: Comment | null }
 export type IssuedToken = { agent: PublicActor; token: AgentTokenInfo; plaintextToken: string; activityId: string | null }
 export type AgentRow = PublicActor & { tokens: AgentTokenInfo[] }
 export type SignedIn = { actor: PublicActor; csrfToken: string | null }
+/** An Owner on an untrusted browser continues with an email code to `email` (masked). */
+export type OwnerEmailStep = { next: 'owner-email'; email: string }
 export type Board = { columns: Record<TaskStatus, Page<Task>> }
 export type TaskFilter = Partial<{ [K in keyof ListTasksInput]: ListTasksInput[K] }>
 
@@ -212,7 +214,10 @@ export class AliceClient {
     submitJoinRequest: (displayName: string) => this.call<{ request: AccessRequest }>('POST', '/auth/join/request', { body: { displayName } }),
     joinSession: () => this.call<SignedIn>('POST', '/auth/join/session', { body: {} }),
     passkeySignInOptions: () => this.call<PublicKeyCredentialRequestOptionsJSON>('POST', '/auth/passkey/sign-in/options', { body: {} }),
-    verifyPasskeySignIn: (credential: AuthenticationResponseJSON) => this.call<SignedIn>('POST', '/auth/passkey/sign-in/verify', { body: { credential } }),
+    verifyPasskeySignIn: (credential: AuthenticationResponseJSON) =>
+      this.call<SignedIn | OwnerEmailStep>('POST', '/auth/passkey/sign-in/verify', { body: { credential } }),
+    ownerStepStart: () => this.call<{ sent: true }>('POST', '/auth/owner/step/email/start', { body: {} }),
+    ownerStepVerify: (code: string) => this.call<SignedIn>('POST', '/auth/owner/step/email/verify', { body: { code } }),
     ownerPasskeyOptions: () => this.call<PublicKeyCredentialRequestOptionsJSON>('POST', '/auth/passkey/owner/options', { body: {} }),
     verifyOwnerPasskey: (credential: AuthenticationResponseJSON) => this.call<SignedIn>('POST', '/auth/passkey/owner/verify', { body: { credential } }),
     bootstrapPasskeyOptions: (bootstrapToken: string) =>

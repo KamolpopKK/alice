@@ -30,10 +30,11 @@ function useSubmit<T>(fn: () => Promise<T>, onDone: (value: T) => void | Promise
   return { submit, error, busy }
 }
 
-export function EmailVerificationForm({ purpose, bootstrapToken, sendCode, addressless, onVerified }: {
+export function EmailVerificationForm({ purpose, bootstrapToken, sendCode, verifyCode, addressless, onVerified }: {
   purpose: EmailAuthPurpose
   bootstrapToken?: string
   sendCode?: (email: string) => Promise<unknown>
+  verifyCode?: (code: string) => Promise<unknown>
   addressless?: boolean
   onVerified: () => void | Promise<void>
 }) {
@@ -48,7 +49,7 @@ export function EmailVerificationForm({ purpose, bootstrapToken, sendCode, addre
     },
   )
   const verify = useSubmit(
-    () => client.auth.verifyEmail(code),
+    () => verifyCode ? verifyCode(code) : client.auth.verifyEmail(code),
     async () => {
       setStep('verified')
       await onVerified()
@@ -93,8 +94,10 @@ export function LoginPage() {
   const location = useLocation()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
-  const [verifyEmail, setVerifyEmail] = useState(false)
+  const [mode, setMode] = useState<'passkey' | 'email' | 'password' | null>(null)
   const [ownerPasskey, setOwnerPasskey] = useState(false)
+  // Owner บน browser ที่ยังไม่ trusted: ผ่าน passkey แล้วต่อด้วยรหัสอีเมลในการ์ดเดียวกัน
+  const [ownerStep, setOwnerStep] = useState<{ email: string } | null>(null)
   const signedIn = async () => {
     await refresh()
     navigate(safeReturnPath(location.state), { replace: true })
@@ -109,26 +112,57 @@ export function LoginPage() {
     const optionsJSON = await (ownerPasskey ? client.auth.ownerPasskeyOptions() : client.auth.passkeySignInOptions())
     const credential = await startAuthentication({ optionsJSON })
     return ownerPasskey ? client.auth.verifyOwnerPasskey(credential) : client.auth.verifyPasskeySignIn(credential)
-  }, signedIn)
+  }, async (result) => {
+    if ('next' in result) setOwnerStep({ email: result.email })
+    else await signedIn()
+  })
+
+  if (ownerStep) return (
+    <AuthCard title="Confirm your email" intro={`Step 2 of 2 · We'll send a code to ${ownerStep.email} to confirm this browser.`}>
+      <EmailVerificationForm
+        purpose="sign-in"
+        addressless
+        sendCode={() => client.auth.ownerStepStart()}
+        verifyCode={(code) => client.auth.ownerStepVerify(code)}
+        onVerified={signedIn}
+      />
+      <button type="button" onClick={() => setOwnerStep(null)}>Back to passkey sign-in</button>
+    </AuthCard>
+  )
+
+  const current = mode ?? (passkeys ? 'passkey' : emailAuth && !legacyPassword ? 'email' : legacyPassword ? 'password' : 'email')
+  const passkeyForm = <form onSubmit={passkey.submit} className="stack">
+    <button className="primary" type="submit" disabled={passkey.busy}>
+      {passkey.busy ? 'Waiting for passkey…' : ownerPasskey ? 'Continue with your Owner passkey' : 'Sign in with a passkey'}
+    </button>
+    <ErrorMessage error={passkey.error} />
+  </form>
+  const switchTo = (next: 'passkey' | 'email' | 'password') => {
+    setOwnerPasskey(false)
+    setMode(next)
+  }
   return (
     <AuthCard title="Sign in" voice="login">
-      {emailAuth && (verifyEmail || !legacyPassword) ? <EmailVerificationForm purpose="sign-in" onVerified={async () => {
-        const result = await client.auth.emailSession()
-        if ('passkeyRequired' in result) setOwnerPasskey(true)
-        else await signedIn()
-      }} /> : legacyPassword ? <form onSubmit={submit} className="stack">
+      {current === 'passkey' && passkeys ? passkeyForm : current === 'password' && legacyPassword ? <form onSubmit={submit} className="stack">
         <TextInput label="Username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required autoFocus />
         <PasswordInput label="Password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
         <ErrorMessage error={error} />
         <button className="primary" type="submit" disabled={busy}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
-      </form> : <p role="status">Email verification is unavailable.</p>}
-      {emailAuth && legacyPassword && <button type="button" onClick={() => { setOwnerPasskey(false); setVerifyEmail(!verifyEmail) }}>{verifyEmail ? 'Sign in with username' : 'Sign in with email'}</button>}
-      {passkeys && <form onSubmit={passkey.submit} className="stack">
-        <ErrorMessage error={passkey.error} />
-        <button type="submit" disabled={passkey.busy}>{passkey.busy ? 'Waiting for passkey…' : ownerPasskey ? 'Continue with your Owner passkey' : 'Sign in with a passkey'}</button>
-      </form>}
+      </form> : emailAuth ? <>
+        <EmailVerificationForm purpose="sign-in" onVerified={async () => {
+          const result = await client.auth.emailSession()
+          if ('passkeyRequired' in result) setOwnerPasskey(true)
+          else await signedIn()
+        }} />
+        {ownerPasskey && passkeys && passkeyForm}
+      </> : <p role="status">Email verification is unavailable.</p>}
+      {!ownerPasskey && <div className="stack">
+        {passkeys && current !== 'passkey' && <button type="button" onClick={() => switchTo('passkey')}>Sign in with a passkey instead</button>}
+        {emailAuth && current !== 'email' && <button type="button" onClick={() => switchTo('email')}>Use an email code instead</button>}
+        {legacyPassword && current !== 'password' && <button type="button" onClick={() => switchTo('password')}>Sign in with username</button>}
+      </div>}
       {admissionOpen && <Link to="/join" state={location.state}>Request access</Link>}
       {passkeys && <Link to="/owner-recovery">Recover Owner access</Link>}
     </AuthCard>

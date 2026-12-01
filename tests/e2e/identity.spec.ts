@@ -181,21 +181,43 @@ test('Owner setup, web sign-in and recovery require email plus a passkey', async
     await page.getByLabel('Passkey name').fill('Backup key')
     await page.getByRole('button', { name: 'Add passkey' }).click()
     await expect(page.getByRole('button', { name: 'Remove Backup key' })).toBeVisible()
+    const allowResend = () => {
+      const db = new Database(path.join(server.dataDir, 'alice.db'))
+      try {
+        db.prepare('UPDATE email_auth_challenges SET issued_at = issued_at - 30001 WHERE email = ?').run(ownerAddress)
+      } finally {
+        db.close()
+      }
+    }
     // browser นี้ผ่านอีเมล + passkey แล้ว: ครั้งต่อไปใช้ passkey อย่างเดียว
     await signOut(page)
-    await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
+    await page.getByRole('button', { name: 'Sign in with a passkey', exact: true }).click()
     await expect(accountButton(page)).toBeVisible()
+
+    // browser ใหม่: passkey ก่อน แล้วต่อด้วยรหัสอีเมลในการ์ดเดียวกัน
     await signOut(page)
     await page.context().clearCookies({ name: 'alice_trusted_browser' })
-    await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
-    await expect(page.getByRole('alert').filter({ hasText: 'Owner sign-in requires email verification' })).toBeVisible()
+    await page.getByRole('button', { name: 'Sign in with a passkey', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Confirm your email' })).toBeVisible()
+    await expect(page.getByText('Step 2 of 2')).toBeVisible()
+    await expect(page.getByText('o•••@example.test')).toBeVisible()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    expect((await page.request.get(new URL('/api/auth/me', url).href)).status()).toBe(401)
+    allowResend()
+    await page.getByRole('button', { name: 'Send code' }).click()
+    await expect(page.getByLabel('Verification code')).toBeVisible()
+    await page.getByLabel('Verification code').fill(smtp.lastCode() ?? '')
+    await page.getByRole('button', { name: 'Verify email' }).click()
+    await expect(accountButton(page)).toBeVisible()
+    await signOut(page)
+    await page.getByRole('button', { name: 'Sign in with a passkey', exact: true }).click()
+    await expect(accountButton(page)).toBeVisible()
 
-    const db = new Database(path.join(server.dataDir, 'alice.db'))
-    try {
-      db.prepare('UPDATE email_auth_challenges SET issued_at = issued_at - 30001 WHERE email = ?').run(ownerAddress)
-    } finally {
-      db.close()
-    }
+    // ทางอีเมลก่อนยังใช้ได้
+    await signOut(page)
+    await page.context().clearCookies({ name: 'alice_trusted_browser' })
+    allowResend()
+    await page.getByRole('button', { name: 'Use an email code instead' }).click()
     await page.getByLabel('Email', { exact: true }).fill(ownerAddress)
     await page.getByRole('button', { name: 'Send code' }).click()
     await expect(page.getByLabel('Verification code')).toBeVisible()
@@ -217,12 +239,7 @@ test('Owner setup, web sign-in and recovery require email plus a passkey', async
       headers: { 'x-csrf-token': csrfToken }, data: { userCode: started.body.userCode },
     })
     expect(denied.status()).toBe(403)
-    const later = new Database(path.join(server.dataDir, 'alice.db'))
-    try {
-      later.prepare('UPDATE email_auth_challenges SET issued_at = issued_at - 30001 WHERE email = ?').run(ownerAddress)
-    } finally {
-      later.close()
-    }
+    allowResend()
     await page.goto(started.body.verificationUriComplete)
     await page.getByRole('button', { name: 'Verify Owner email' }).click()
     await page.getByLabel('Email', { exact: true }).fill(ownerAddress)
@@ -307,6 +324,7 @@ test('an existing Owner migrates the same account before new members can join', 
   try {
     await page.goto(url.href)
     await expect(page.getByRole('link', { name: 'Request access' })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Sign in with username' }).click()
     await page.getByLabel('Username').fill(OWNER.username)
     await page.getByLabel('Password', { exact: true }).fill(OWNER.password)
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
