@@ -1,10 +1,11 @@
 import { accountButton, signOut } from './fixtures'
 import { test as base, expect } from '@playwright/test'
 import { startApp, type RunningApp } from '../helpers/app'
-import { bootstrapOwner } from '../helpers/client'
+import { bootstrapOwner, HttpClient } from '../helpers/client'
 import { startSmtp } from '../helpers/smtp'
 import Database from 'better-sqlite3'
 import path from 'node:path'
+import type { ClientCredentials, DeviceAuthorization } from '../../src/shared/contracts'
 
 // spec นี้ต้องการ server ที่ยังไม่ bootstrap จึงไม่ใช้ fixture owner
 const test = base.extend<Record<never, never>, { app: RunningApp }>({
@@ -187,6 +188,36 @@ test('Owner setup and new web sign-in require email plus a passkey', async ({ pa
     expect((await page.request.get(new URL('/api/auth/me', url).href)).status()).toBe(401)
     await page.getByRole('button', { name: 'Continue with your Owner passkey' }).click()
     await expect(accountButton(page)).toBeVisible()
+
+    const native = new HttpClient(server.url)
+    const started = await native.post<DeviceAuthorization>('/client/v1/device/authorize', {
+      clientKind: 'cli', clientName: 'Fixture CLI', deviceName: 'Test device', clientVersion: '1.0.0',
+    })
+    expect(started.status).toBe(201)
+    const me = await page.request.get(new URL('/api/auth/me', url).href)
+    const { csrfToken } = await me.json() as { csrfToken: string }
+    const denied = await page.request.post(new URL('/client/v1/device/approve', url).href, {
+      headers: { 'x-csrf-token': csrfToken }, data: { userCode: started.body.userCode },
+    })
+    expect(denied.status()).toBe(403)
+    const later = new Database(path.join(server.dataDir, 'alice.db'))
+    try {
+      later.prepare('UPDATE email_auth_challenges SET issued_at = issued_at - 30001 WHERE email = ?').run(ownerAddress)
+    } finally {
+      later.close()
+    }
+    await page.goto(started.body.verificationUriComplete)
+    await page.getByRole('button', { name: 'Verify Owner email' }).click()
+    await page.getByLabel('Email', { exact: true }).fill(ownerAddress)
+    await page.getByRole('button', { name: 'Send code' }).click()
+    await expect(page.getByLabel('Verification code')).toBeVisible()
+    await page.getByLabel('Verification code').fill(smtp.lastCode() ?? '')
+    await page.getByRole('button', { name: 'Verify email' }).click()
+    await page.getByRole('button', { name: 'Approve with passkey' }).click()
+    await expect(page.getByRole('heading', { name: 'Approved' })).toBeVisible()
+    const credentials = await native.post<ClientCredentials>('/client/v1/device/token', { deviceCode: started.body.deviceCode })
+    expect(credentials.status).toBe(200)
+    expect((await native.post('/client/v1/auth/refresh', { refreshToken: credentials.body.refreshToken })).status).toBe(200)
   } finally {
     await server.stop()
     await smtp.stop()

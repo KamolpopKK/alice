@@ -14,6 +14,8 @@ import type { AppContext } from '../context'
 import { newId, nowIso } from '../ids'
 import { mutate } from './activity'
 import { type Actor, findActorRow, getPublicActor, toActor } from './actors'
+import { consumeEmailProof } from './email-auth'
+import { finishAuthentication, recordPasskeyUse } from './passkeys'
 
 export const DEVICE_SECRET_PREFIX = 'alice_dc_'
 export const ACCESS_PREFIX = 'alice_ca_'
@@ -162,18 +164,30 @@ export function lookupDeviceRequest(ctx: AppContext, actor: Actor, userCode: str
 }
 
 /** The approving human creates a named session; credentials are issued only on the client's next poll. */
-export function approveDeviceRequest(ctx: AppContext, actor: Actor, userCode: string): ClientSessionInfo {
+export function approveDeviceRequest(ctx: AppContext, actor: Actor, userCode: string, proof?: {
+  emailProofId: string
+  assertion: Awaited<ReturnType<typeof finishAuthentication>>
+}): ClientSessionInfo {
   requireHuman(actor)
   const { value: sessionId } = mutate(ctx, actor, (m) => {
     const row = findByUserCode(ctx, userCode)
+    const current = findActorRow(ctx.db, actor.id)
+    if (!current || current.deactivated_at || current.workspace_id !== ctx.workspaceId) throw new AliceError('UNAUTHENTICATED', 'Sign in again to approve a device.')
+    const needsProof = !!current.is_owner && !!current.email_verified_at
+    if (needsProof) {
+      if (!proof || recordPasskeyUse(ctx, proof.assertion).id !== actor.id) {
+        throw new AliceError('FORBIDDEN', 'Verify your email and passkey to approve this device.')
+      }
+      consumeEmailProof(ctx, proof.emailProofId)
+    }
     const sessionId = newId('cls')
     m.db
       .prepare(
-        `INSERT INTO client_sessions (id, workspace_id, actor_id, client_kind, client_name, device_name, client_version, refresh_hash, refresh_expires_at, created_at, last_used_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO client_sessions (id, workspace_id, actor_id, client_kind, client_name, device_name, client_version, refresh_hash, refresh_expires_at, created_at, last_used_at, owner_verified)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       // refresh_hash ชั่วคราว (สุ่ม ใช้งานไม่ได้) จนกว่า client จะแลกรับ credential
-      .run(sessionId, ctx.workspaceId, actor.id, row.client_kind, row.client_name, row.device_name, row.client_version, sha256(generateSecret('pending_', 32)), m.now, m.now, m.now)
+      .run(sessionId, ctx.workspaceId, actor.id, row.client_kind, row.client_name, row.device_name, row.client_version, sha256(generateSecret('pending_', 32)), m.now, m.now, m.now, Number(needsProof))
     m.db.prepare(`UPDATE device_authorizations SET status = 'approved', actor_id = ?, session_id = ?, decided_at = ? WHERE id = ?`).run(actor.id, sessionId, m.now, row.id)
     m.record({
       verb: 'client_session.approved',
@@ -236,6 +250,7 @@ export function exchangeDeviceCode(ctx: AppContext, deviceCode: string): ClientC
         return new AliceError('DEVICE_AUTHORIZATION_PENDING', 'Waiting for approval in the browser', { interval })
       }
       // approved → ออก credential ครั้งเดียว
+      if (!row.session_id || !isClientSessionActive(ctx, row.session_id)) return new AliceError('DEVICE_ACCESS_DENIED', 'The sign-in request is no longer authorized')
       ctx.db.prepare(`UPDATE device_authorizations SET status = 'exchanged' WHERE id = ?`).run(row.id)
       const issued = issueCredentials(ctx, row.session_id!, now)
       ctx.log?.info({ clientSession: row.session_id, clientKind: row.client_kind, clientVersion: row.client_version }, 'client_session.issued')
@@ -252,11 +267,12 @@ export function exchangeDeviceCode(ctx: AppContext, deviceCode: string): ClientC
 export function resolveAccessToken(ctx: AppContext, token: string): { actor: Actor; sessionId: string } | null {
   if (!token.startsWith(ACCESS_PREFIX)) return null
   const row = ctx.db
-    .prepare('SELECT id, actor_id, access_expires_at, last_used_at, revoked_at FROM client_sessions WHERE access_hash = ? AND workspace_id = ?')
-    .get(sha256(token), ctx.workspaceId) as { id: string; actor_id: string; access_expires_at: string; last_used_at: string; revoked_at: string | null } | undefined
+    .prepare('SELECT id, actor_id, access_expires_at, last_used_at, revoked_at, owner_verified FROM client_sessions WHERE access_hash = ? AND workspace_id = ?')
+    .get(sha256(token), ctx.workspaceId) as { id: string; actor_id: string; access_expires_at: string; last_used_at: string; revoked_at: string | null; owner_verified: number } | undefined
   if (!row || row.revoked_at || Date.parse(row.access_expires_at) <= Date.now()) return null
   const actorRow = findActorRow(ctx.db, row.actor_id)
   if (!actorRow || actorRow.deactivated_at || actorRow.kind !== 'human') return null
+  if (actorRow.is_owner && actorRow.email_verified_at && !row.owner_verified) return null
   if (Date.now() - Date.parse(row.last_used_at) > LAST_USED_RESOLUTION_MS) {
     ctx.db.prepare('UPDATE client_sessions SET last_used_at = ? WHERE id = ?').run(nowIso(), row.id)
   }
@@ -265,10 +281,9 @@ export function resolveAccessToken(ctx: AppContext, token: string): { actor: Act
 
 /** True while the session is neither revoked nor owned by a deactivated actor (used by event streams). */
 export function isClientSessionActive(ctx: AppContext, sessionId: string): boolean {
-  const row = ctx.db
-    .prepare('SELECT s.revoked_at, a.deactivated_at FROM client_sessions s JOIN actors a ON a.id = s.actor_id WHERE s.id = ?')
-    .get(sessionId) as { revoked_at: string | null; deactivated_at: string | null } | undefined
-  return !!row && !row.revoked_at && !row.deactivated_at
+  return !!ctx.db.prepare(`SELECT 1 FROM client_sessions s JOIN actors a ON a.id = s.actor_id LEFT JOIN human_credentials c ON c.actor_id = a.id
+    WHERE s.id = ? AND s.workspace_id = ? AND s.revoked_at IS NULL AND a.deactivated_at IS NULL
+      AND (a.is_owner = 0 OR c.email_verified_at IS NULL OR s.owner_verified = 1)`).get(sessionId, ctx.workspaceId)
 }
 
 function revokeSessionRow(ctx: AppContext, actor: Actor | null, sessionId: string, reason: string): void {
@@ -296,7 +311,7 @@ export function refreshClientSession(ctx: AppContext, refreshToken: string): Cli
         const replayed = ctx.db.prepare('SELECT session_id FROM client_refresh_history WHERE refresh_hash = ?').get(hash) as { session_id: string } | undefined
         return replayed ? { kind: 'replay', sessionId: replayed.session_id } : { kind: 'invalid' }
       }
-      if (row.revoked_at || row.deactivated_at || Date.parse(row.refresh_expires_at) <= Date.now()) return { kind: 'invalid' }
+      if (!isClientSessionActive(ctx, row.id) || Date.parse(row.refresh_expires_at) <= Date.now()) return { kind: 'invalid' }
       const now = Date.now()
       ctx.db.prepare('INSERT INTO client_refresh_history (refresh_hash, session_id, rotated_at) VALUES (?, ?, ?)').run(hash, row.id, new Date(now).toISOString())
       const issued = issueCredentials(ctx, row.id, now)

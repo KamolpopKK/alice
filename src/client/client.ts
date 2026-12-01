@@ -236,6 +236,10 @@ export class AliceClient {
     token: (deviceCode: string) => this.call<ClientCredentials>('POST', '/device/token', { body: { deviceCode } }),
     lookup: (userCode: string) => this.call<{ request: DeviceRequestInfo }>('POST', '/device/lookup', { body: { userCode } }).then((r) => r.request),
     approve: (userCode: string) => this.call<{ session: ClientSessionInfo }>('POST', '/device/approve', { body: { userCode } }).then((r) => r.session),
+    ownerPasskeyOptions: (userCode: string) =>
+      this.call<PublicKeyCredentialRequestOptionsJSON>('POST', '/device/owner-passkey/options', { body: { userCode } }),
+    approveOwner: (userCode: string, credential: AuthenticationResponseJSON) =>
+      this.call<{ session: ClientSessionInfo }>('POST', '/device/owner-passkey/approve', { body: { userCode, credential } }).then((r) => r.session),
     deny: (userCode: string) => this.call<{ denied: true }>('POST', '/device/deny', { body: { userCode } }),
   }
 

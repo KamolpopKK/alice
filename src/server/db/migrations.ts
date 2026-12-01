@@ -801,6 +801,13 @@ export const MIGRATIONS: Migration[] = [
         CHECK(auth_method IN ('legacy', 'email', 'passkey', 'email-passkey'));
     `,
   },
+  {
+    version: 26,
+    name: 'device_session_owner_assurance',
+    sql: `
+      ALTER TABLE client_sessions ADD COLUMN owner_verified INTEGER NOT NULL DEFAULT 0 CHECK(owner_verified IN (0, 1));
+    `,
+  },
 ]
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version

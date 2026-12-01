@@ -16,6 +16,8 @@ client receives its own session.
 3. In the browser you sign in normally if you are not already signed in. You then see the requesting
    application, its version, the device name and the code, and choose **Approve** or **Deny**. Only a
    signed-in human using the web session can approve. An Agent token or another Desktop/CLI session cannot.
+   An Owner who uses email and passkeys verifies a fresh email code and passkey for each new device.
+   Refreshing an existing device session keeps the original approval.
 4. The client polls `POST /client/v1/device/token` with `{ deviceCode }`:
 
 | Response | Meaning |
