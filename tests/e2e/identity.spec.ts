@@ -1,5 +1,6 @@
 import { accountButton, signOut } from './fixtures'
 import { test as base, expect } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
 import { runCli, startApp, type RunningApp } from '../helpers/app'
 import { bootstrapOwner, HttpClient, OWNER } from '../helpers/client'
 import { startSmtp } from '../helpers/smtp'
@@ -116,14 +117,24 @@ test('a verified applicant waits for the Owner to approve access', async ({ page
   try {
     const owner = await bootstrapOwner(server)
     await page.goto(server.url + '/join')
-    await page.getByLabel('Email', { exact: true }).fill('applicant@example.test')
-    await page.getByRole('button', { name: 'Send code' }).click()
-    await expect(page.getByLabel('Verification code')).toBeVisible()
-    await page.getByLabel('Verification code').fill(smtp.lastCode() ?? '')
-    await page.getByRole('button', { name: 'Verify email' }).click()
-    await page.getByLabel('Display name').fill('Approved Applicant')
-    await page.getByRole('button', { name: 'Send request' }).click()
+    const email = page.getByLabel('Email', { exact: true })
+    await email.fill('applicant@example.test')
+    await email.press('Enter')
+    const field = page.getByLabel('Verification code')
+    await expect(field).toBeFocused()
+    const code = smtp.lastCode() ?? ''
+    await field.fill(code === '00000000' ? '11111111' : '00000000')
+    await field.press('Enter')
+    await expect(page.getByRole('alert').filter({ hasText: 'invalid or expired' })).toBeVisible()
+    await field.fill(code)
+    await field.press('Enter')
+    const name = page.getByLabel('Display name')
+    await expect(name).toBeFocused()
+    await name.fill('Approved Applicant')
+    await name.press('Enter')
     await expect(page.getByRole('status').filter({ hasText: 'waiting for the server administrator' })).toBeVisible()
+    const accessibility = await new AxeBuilder({ page }).withRules(['aria-valid-attr-value', 'aria-required-attr', 'label', 'button-name', 'link-name']).analyze()
+    expect(accessibility.violations).toEqual([])
     const requests = await owner.get<{ items: { id: string }[] }>('/api/access-requests')
     expect(requests.body.items).toHaveLength(1)
     const decision = await owner.post(`/api/access-requests/${requests.body.items[0].id}`, { decision: 'approved' })

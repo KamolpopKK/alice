@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import Database from 'better-sqlite3'
 import path from 'node:path'
-import { startApp } from '../helpers/app'
+import { runCli, startApp, tempDataDir } from '../helpers/app'
 import { bootstrapOwner, HttpClient, inviteHuman } from '../helpers/client'
 import { activityFor } from '../helpers/db'
 import { startSmtp } from '../helpers/smtp'
@@ -16,6 +16,8 @@ it('migrates a legacy member in place and preserves their sign-in when enrollmen
     const created = await member.post<{ task: { id: string } }>('/api/tasks', { title: 'Work created before migration' })
     expect(created.status).toBe(201)
     const dataDir = app.dataDir
+    const backup = path.join(dataDir, 'before-auth-migration')
+    expect(runCli(['backup', '--out', backup], app.env).status).toBe(0)
     await app.stop()
     app = await startApp({ dataDir, env: smtp.env })
     const client = new HttpClient(app.url)
@@ -47,6 +49,18 @@ it('migrates a legacy member in place and preserves their sign-in when enrollmen
     returning.cookie = loginProof.headers.getSetCookie()[0].split(';')[0]
     expect((await returning.post('/api/auth/email/verify', { code: smtp.lastCode() })).status).toBe(200)
     expect((await returning.post('/api/auth/email/session')).status).toBe(200)
+
+    const restoredDir = tempDataDir('auth-restore')
+    expect(runCli(['restore', '--from', backup], { ALICE_DATA_DIR: restoredDir }).status).toBe(0)
+    const restored = await startApp({ dataDir: restoredDir })
+    try {
+      const recoveredAccount = new HttpClient(restored.url)
+      expect((await recoveredAccount.post('/api/auth/login', { username: 'migration-member', password: input.password })).status).toBe(200)
+      expect((await recoveredAccount.get('/api/auth/me')).body).toMatchObject({ actor: previous.body.actor })
+      expect((await recoveredAccount.get(`/api/tasks/${created.body.task.id}`)).status).toBe(200)
+    } finally {
+      await restored.stop()
+    }
   } finally {
     await app.stop()
     await smtp.stop()

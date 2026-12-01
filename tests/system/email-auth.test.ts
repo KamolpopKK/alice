@@ -84,6 +84,18 @@ describe('email OTP', () => {
     }
   })
 
+  it('times out when delivery stalls after accepting message data', async () => {
+    smtp.setStalling(true)
+    try {
+      const result = await new HttpClient(app.url).post('/api/auth/email/start', { email: 'stall@example.test', purpose: 'join' })
+      expect(result.status).toBe(503)
+      expect(result.body).toMatchObject({ error: { code: 'EMAIL_AUTH_UNAVAILABLE' } })
+      expect(result.headers.getSetCookie()).toEqual([])
+    } finally {
+      smtp.setStalling(false)
+    }
+  }, 12_000)
+
   it('binds invitations to verified recipients and lets them return with an OTP', async () => {
     const invite = await owner.post<{ url: string }>('/api/invites', { email: 'invited@example.test' })
     expect(invite.status).toBe(201)
