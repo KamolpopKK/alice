@@ -14,7 +14,8 @@ All commands below run with the same environment as the server. In Compose, pref
    `<data dir>/bootstrap-token` (written with mode `0600`; inside Docker:
    `docker compose exec alice cat /data/bootstrap-token`). The file is deleted once the owner exists.
 3. Verify the Owner’s email with the emailed code and create a passkey. Bootstrap can only happen
-   once. The Owner uses both email and a passkey each time they start a new web session.
+   once. The browser used for setup becomes a trusted browser for the Owner (see
+   [Owner sign-in and trusted browsers](#owner-sign-in-and-trusted-browsers)).
 4. From **Admin**, create one-time invite links for teammates and create
    agent identities. Each agent token is shown exactly once; only its hash is stored. Tokens can be
    rotated or revoked at any time, and their last-used time is shown.
@@ -73,13 +74,48 @@ and create a passkey before opening enrollment. Other existing members can migra
 from the same settings page. A successful migration preserves the account ID and history,
 ends its old sessions, and turns off password sign-in for that account.
 
+### Owner sign-in and trusted browsers
+
+The Sign in page leads with **Sign in with a passkey**; **Use an email code instead** stays available.
+
+- **New browser:** after the passkey, the same card continues to **Confirm your email — Step 2 of 2**.
+  Alice sends a code to the Owner’s stored address (shown masked, for example `o•••@example.com`).
+  Entering it signs the Owner in and makes this browser a trusted browser.
+- **Trusted browser:** a passkey alone signs the Owner in. No email is sent, so this also works while
+  email delivery is down. Trust belongs to the Owner account and the browser, not to one passkey: a
+  synced passkey on another device still asks for an email code there once.
+- **Sign out** keeps the browser trusted. **Sign out and forget this browser** (account menu, Owner
+  only) also removes the trust, so the next sign-in there needs email + passkey.
+- **Settings → Devices & Sessions → Trusted browsers** lists each trusted browser (browser and
+  system, when it was trusted, last used, and **This browser**). **Remove** asks for confirmation and
+  takes effect at once: sessions on that browser end at their next request. Removing this browser
+  signs you out and forgets it. Removals appear in activity.
+- Trust is stored server-side as a hash of a random value in an HttpOnly cookie. It has no time
+  limit while in use; a browser unused for 400 days forgets it (the browser’s cookie limit), and
+  clearing site data or using a private window counts as a new browser. A trust cookie copied to
+  another server or account does not skip the email step.
+- Alice removes **all** of the Owner’s trusted browsers and their sessions when Owner recovery
+  completes and when the Owner’s email address is changed. An expired or abandoned recovery keeps
+  them. The Owner cannot remove their last passkey, so recovery is the only way to lose every
+  passkey.
+- Approving Alice Desktop or the CLI still needs an email code and a passkey for each request, even
+  from a trusted browser (see [device-auth.md](device-auth.md)).
+
+**Troubleshooting: “My passkey works but I am asked for an email code.”** This browser is not
+trusted yet or no longer: it is new, its site data was cleared, it was unused for 400 days, it was
+removed under **Trusted browsers** or with **Sign out and forget this browser**, or Owner recovery or
+an email change cleared all trust. Complete the email step once to trust it again. If the code does
+not arrive, the email step shows a retry message; a browser that is still trusted can sign in with
+the passkey meanwhile.
+
 ### Recover Owner access
 
 If every Owner passkey is lost, stop the server and run `alice-server owner-recovery` using the
 same environment and data directory. The command reports the location of a private token file.
-Restart the server, open `/owner-recovery` on its HTTPS domain, and enter the token within 30
-minutes. The code goes to the existing Owner email. After you verify it and create a replacement
-passkey, Alice revokes the old passkeys and sessions. Sign in again with email and the new passkey.
+Restart the server, open `/owner-recovery` on its HTTPS domain (**Recover Owner access** on the
+Sign in page), and enter the token within 30 minutes. The code goes to the existing Owner email.
+After you verify it and create a replacement passkey, Alice revokes the old passkeys, every session
+and every trusted browser. Sign in again with the new passkey and confirm your email once more.
 
 To cancel an unfinished recovery, stop the server and run `alice-server owner-recovery --cancel`.
 Email delivery must be available to complete recovery.
@@ -262,10 +298,13 @@ newer schema.
 
 **Authentication rollout.** Back up and rehearse restore on a stopped disposable instance before
 opening enrollment. Use a stable HTTPS hostname and configure SMTP before attempting Owner
-migration. Confirm the Owner can receive a code and complete a fresh sign-in with their passkey.
+migration. Confirm the Owner can receive a code and complete a fresh sign-in with their passkey. Existing
+Owner sessions keep working after the upgrade; no browser is trusted until the Owner’s next
+email + passkey sign-in, after which that browser needs only the passkey.
 Then test a new member invitation or access request and the account migration path. If SMTP is
-failing, members with an existing passkey can continue to sign in. New applicants and Owners who
-need a new session must wait until email delivery is restored.
+failing, members with an existing passkey can continue to sign in, and so can the Owner on a
+trusted browser. New applicants, and the Owner on a browser that is not trusted, must wait until
+email delivery is restored.
 
 Set `ALICE_PAUSE_ACCOUNT_ENROLLMENT=true` and restart to pause new admissions and account migration
 while investigating an issue. Existing accounts continue to use their current sign-in methods.
