@@ -45,6 +45,15 @@ export const ownerRecoveryInput = z.object({ recoveryToken: z.string().min(1).ma
 export const passkeyResponseInput = z.object({
   credential: z.looseObject({ id: z.string().min(1).max(1024), response: z.record(z.string(), z.unknown()) }),
 })
+/** A browser the Owner signs in to with a passkey alone; `current` marks the browser asking. */
+export interface TrustedBrowserInfo {
+  id: string
+  label: string
+  createdAt: string
+  lastUsedAt: string
+  current: boolean
+}
+
 export interface PasskeyInfo {
   id: string
   name: string

@@ -4,6 +4,8 @@ import { newId } from '../ids'
 import type { AppContext } from '../context'
 import { mutate, type Mutation } from './activity'
 import type { Actor } from './actors'
+import type { TrustedBrowserInfo } from '../../shared/contracts'
+import { AliceError } from '../../shared/errors'
 
 // browser ที่ Owner ผ่านอีเมล + passkey ครบแล้ว (SPEC: Owner trusted browsers)
 // token อยู่ใน cookie HttpOnly ของ browser; server เก็บแค่ hash และถอนได้ทันที
@@ -104,4 +106,27 @@ export function forgetBrowser(ctx: AppContext, actor: Actor, token: string | und
   const trust = findTrust(ctx.db, ctx.workspaceId, actor.id, token)
   if (!trust) return false
   return mutate(ctx, actor, (m) => revokeTrust(m, actor.id, trust.id, 'forgotten')).value
+}
+
+function requireOwner(actor: Actor): void {
+  if (!actor.isOwner) throw new AliceError('FORBIDDEN', 'Only the Owner has trusted browsers.')
+}
+
+/** The Owner's trusted browsers, newest use first. */
+export function listTrust(ctx: AppContext, actor: Actor, token: string | undefined): TrustedBrowserInfo[] {
+  requireOwner(actor)
+  const current = findTrust(ctx.db, ctx.workspaceId, actor.id, token)?.id
+  const rows = ctx.db.prepare(`SELECT id, label, created_at AS createdAt, last_used_at AS lastUsedAt FROM owner_trusted_browsers
+    WHERE actor_id = ? AND workspace_id = ? AND revoked_at IS NULL ORDER BY last_used_at DESC, id`).all(actor.id, ctx.workspaceId) as Omit<TrustedBrowserInfo, 'current'>[]
+  return rows.map((row) => ({ ...row, current: row.id === current }))
+}
+
+/** Removes one trusted browser (idempotent for the Owner's own rows); its sessions end at once. */
+export function removeTrust(ctx: AppContext, actor: Actor, id: string): void {
+  requireOwner(actor)
+  const row = ctx.db.prepare('SELECT revoked_at FROM owner_trusted_browsers WHERE id = ? AND actor_id = ? AND workspace_id = ?')
+    .get(id, actor.id, ctx.workspaceId) as { revoked_at: string | null } | undefined
+  if (!row) throw new AliceError('NOT_FOUND', 'That trusted browser was not found.')
+  if (row.revoked_at) return
+  mutate(ctx, actor, (m) => revokeTrust(m, actor.id, id, 'revoked'))
 }

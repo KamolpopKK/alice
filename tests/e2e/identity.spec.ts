@@ -3,6 +3,7 @@ import { test as base, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { runCli, startApp, type RunningApp } from '../helpers/app'
 import { bootstrapOwner, HttpClient, OWNER } from '../helpers/client'
+import { SoftAuthenticator, TestBrowser, passkeySignIn } from '../helpers/passkey'
 import { startSmtp } from '../helpers/smtp'
 import Database from 'better-sqlite3'
 import path from 'node:path'
@@ -188,7 +189,7 @@ test('Owner setup, web sign-in and recovery require email plus a passkey', async
     const allowResend = () => {
       const db = new Database(path.join(server.dataDir, 'alice.db'))
       try {
-        db.prepare('UPDATE email_auth_challenges SET issued_at = issued_at - 30001 WHERE email = ?').run(ownerAddress)
+        db.prepare('UPDATE email_auth_challenges SET issued_at = issued_at - 600001 WHERE email = ?').run(ownerAddress)
       } finally {
         db.close()
       }
@@ -232,6 +233,35 @@ test('Owner setup, web sign-in and recovery require email plus a passkey', async
     expect((await page.request.get(new URL('/api/auth/me', url).href)).status()).toBe(401)
     await page.getByRole('button', { name: 'Continue with your Owner passkey' }).click()
     await expect(accountButton(page)).toBeVisible()
+
+    // Settings → Devices: เห็นรายการ browser ที่ trusted และลบ browser อื่นด้วยคีย์บอร์ด
+    const ownerMe = await page.request.get(new URL('/api/auth/me', url).href)
+    const csrf = { 'x-csrf-token': ((await ownerMe.json()) as { csrfToken: string }).csrfToken }
+    const softKey = new SoftAuthenticator(url.origin)
+    const creation = await page.request.post(new URL('/api/auth/passkey/register/options', url).href, { headers: csrf, data: {} })
+    const added = await page.request.post(new URL('/api/auth/passkey/register/verify', url).href, {
+      headers: csrf, data: { name: 'Tablet key', credential: softKey.register(await creation.json()) },
+    })
+    expect(added.ok()).toBe(true)
+    const tablet = new TestBrowser(server.url)
+    tablet.userAgent = 'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0'
+    expect((await passkeySignIn(tablet, softKey)).body).toMatchObject({ next: 'owner-email' })
+    allowResend()
+    expect((await tablet.post('/api/auth/owner/step/email/start')).status).toBe(202)
+    expect((await tablet.post('/api/auth/owner/step/email/verify', { code: smtp.lastCode() })).status).toBe(200)
+    await page.goto(new URL('/settings/devices', url).href)
+    const trusted = page.getByRole('region', { name: 'Trusted browsers' })
+    await expect(trusted.getByText('This browser')).toBeVisible()
+    await expect(trusted.getByText('Firefox on Linux')).toBeVisible()
+    await trusted.getByRole('button', { name: 'Remove Firefox on Linux' }).focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('dialog', { name: 'Remove Firefox on Linux?' })).toBeVisible()
+    await page.getByRole('button', { name: 'Remove browser' }).focus()
+    await page.keyboard.press('Enter')
+    await expect(trusted.getByRole('status')).toHaveText('Firefox on Linux removed. It will ask for an email code next time.')
+    await expect(trusted.getByText('Firefox on Linux', { exact: true })).toHaveCount(0)
+    expect((await tablet.get('/api/auth/me')).status).toBe(401)
+    expect((await new AxeBuilder({ page }).include('section[aria-labelledby="trusted-browsers-heading"]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()).violations).toEqual([])
 
     const native = new HttpClient(server.url)
     const started = await native.post<DeviceAuthorization>('/client/v1/device/authorize', {

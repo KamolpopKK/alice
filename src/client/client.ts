@@ -27,6 +27,7 @@ import type {
   ListTasksInput,
   Page,
   PasskeyInfo,
+  TrustedBrowserInfo,
   Milestone,
   Project,
   ProjectMember,
@@ -238,6 +239,8 @@ export class AliceClient {
     registerPasskey: (name: string, credential: RegistrationResponseJSON) =>
       this.call<{ passkey: PasskeyInfo }>('POST', '/auth/passkey/register/verify', { body: { credential, name } }),
     passkeys: () => this.get<{ items: PasskeyInfo[] }>('/auth/passkeys'),
+    trustedBrowsers: () => this.get<{ items: TrustedBrowserInfo[] }>('/auth/trusted-browsers'),
+    removeTrustedBrowser: (id: string) => this.call<void>('DELETE', `/auth/trusted-browsers/${enc(id)}`),
     revokePasskey: (id: string) => this.call<void>('DELETE', `/auth/passkeys/${enc(id)}`),
     /** Rotates a native client's refresh credential. */
     refresh: (refreshToken: string) => this.call<ClientCredentials>('POST', '/auth/refresh', { body: { refreshToken } }),

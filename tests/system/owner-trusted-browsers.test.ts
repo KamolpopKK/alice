@@ -28,8 +28,8 @@ describe('Owner trusted browsers', () => {
       db.close()
     }
   }
-  // ข้ามช่วงรอส่งรหัสซ้ำ 30 วินาที
-  const allowResend = () => withDb((db) => db.prepare('UPDATE email_auth_challenges SET issued_at = issued_at - 30001').run())
+  // ข้ามช่วงรอส่งรหัสซ้ำ (30 วินาที) และเพดาน 5 รหัสต่อ 10 นาที
+  const allowResend = () => withDb((db) => db.prepare('UPDATE email_auth_challenges SET issued_at = issued_at - 600001').run())
 
   afterAll(async () => {
     await app?.stop()
@@ -164,6 +164,51 @@ describe('Owner trusted browsers', () => {
     const forgotten = activityFor<{ reason: string; trustedBrowserId: string }>(app, ownerId).filter((e) => e.verb === 'owner.browser_forgotten')
     expect(forgotten.at(-1)).toMatchObject({ actor_id: ownerId, data: { reason: 'forgotten' } })
     expect(JSON.stringify(forgotten)).not.toContain(token)
+  })
+
+  it('lists trusted browsers and removes one so its sessions end at once', async () => {
+    await laptop.post('/api/auth/logout')
+    expect((await passkeySignIn(laptop, ownerKey)).body).toMatchObject({ actor: { isOwner: true } })
+    const tablet = new TestBrowser(app.url)
+    tablet.userAgent = 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'
+    expect((await passkeySignIn(tablet, ownerKey)).body).toMatchObject({ next: 'owner-email' })
+    allowResend()
+    await tablet.post('/api/auth/owner/step/email/start')
+    expect((await tablet.post('/api/auth/owner/step/email/verify', { code: smtp.lastCode() })).status).toBe(200)
+
+    const listed = await laptop.get<{ items: { id: string; label: string; createdAt: string; lastUsedAt: string; current: boolean }[] }>('/api/auth/trusted-browsers')
+    expect(listed.status).toBe(200)
+    const mine = listed.body.items.filter((i) => i.current)
+    expect(mine).toHaveLength(1)
+    const other = listed.body.items.find((i) => !i.current && i.lastUsedAt === listed.body.items.filter((x) => !x.current).map((x) => x.lastUsedAt).sort().at(-1))!
+    expect(Object.keys(other).sort()).toEqual(['createdAt', 'current', 'id', 'label', 'lastUsedAt'])
+    expect(JSON.stringify(listed.body)).not.toContain(tablet.cookies.get(TRUST_COOKIE)!)
+
+    expect((await laptop.delete(`/api/auth/trusted-browsers/${other.id}`)).status).toBe(204)
+    expect((await laptop.delete(`/api/auth/trusted-browsers/${other.id}`)).status).toBe(204)
+    expect((await tablet.get('/api/auth/me')).status).toBe(401)
+    await tablet.post('/api/auth/logout')
+    expect((await passkeySignIn(tablet, ownerKey)).body).toMatchObject({ next: 'owner-email' })
+    expect((await laptop.get('/api/auth/me')).status).toBe(200)
+    expect((await laptop.delete('/api/auth/trusted-browsers/tbr_not_mine')).status).toBe(404)
+
+    const ownerId = ((await laptop.get<{ actor: { id: string } }>('/api/auth/me')).body).actor.id
+    expect(activityFor<{ reason: string }>(app, ownerId).filter((e) => e.verb === 'owner.browser_forgotten').at(-1)).toMatchObject({ data: { reason: 'revoked' } })
+
+    const agent = await laptop.post<{ plaintextToken: string }>('/api/agents', { displayName: 'Trust checker' })
+    const asAgent = await fetch(app.url + '/api/auth/trusted-browsers', { headers: { authorization: `Bearer ${agent.body.plaintextToken}` } })
+    expect(asAgent.status).toBe(403)
+
+    // ลบ browser ที่ใช้อยู่ = เลิกจำและออกจากระบบ
+    const self = mine[0]
+    const removedSelf = await laptop.delete(`/api/auth/trusted-browsers/${self.id}`)
+    expect(removedSelf.status).toBe(204)
+    expect(laptop.cookies.has(TRUST_COOKIE)).toBe(false)
+    expect((await laptop.get('/api/auth/me')).status).toBe(401)
+    expect((await passkeySignIn(laptop, ownerKey)).body).toMatchObject({ next: 'owner-email' })
+    allowResend()
+    await laptop.post('/api/auth/owner/step/email/start')
+    expect((await laptop.post('/api/auth/owner/step/email/verify', { code: smtp.lastCode() })).status).toBe(200)
   })
 
   it('keeps a two-step Owner session from before the upgrade working', async () => {

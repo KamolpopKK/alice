@@ -65,7 +65,7 @@ import {
   rotateAgentToken,
 } from '../domain/identity'
 import { authRateLimit, browserContext, requireAuth, SESSION_COOKIE, setSessionCookie } from './auth'
-import { TRUST_COOKIE, findTrust, forgetBrowser, touchTrust } from '../domain/trusted-browsers'
+import { TRUST_COOKIE, findTrust, forgetBrowser, listTrust, removeTrust, touchTrust } from '../domain/trusted-browsers'
 import { OWNER_STEP_COOKIE, OWNER_STEP_TTL_SECONDS, consumeOwnerStep, maskEmail, ownerStep, startOwnerStep, stepExpired } from '../domain/owner-step'
 import { parse } from './validate'
 
@@ -296,6 +296,19 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
     })
     reply.clearCookie(PASSKEY_COOKIE, { path: '/' })
     return { passkey: result.value }
+  })
+  app.get('/auth/trusted-browsers', async (req) => ({ items: listTrust(ctx, requireAuth(req), req.cookies[TRUST_COOKIE]) }))
+  app.delete('/auth/trusted-browsers/:id', async (req, reply) => {
+    const { id } = parse(idParam, req.params)
+    const actor = requireAuth(req)
+    const current = actor.isOwner ? findTrust(ctx.db, ctx.workspaceId, actor.id, req.cookies[TRUST_COOKIE]) : undefined
+    removeTrust(ctx, actor, id)
+    // ลบ browser ที่ใช้อยู่ = ออกจากระบบและเลิกจำ browser นี้
+    if (current?.id === id) {
+      reply.clearCookie(TRUST_COOKIE, { path: '/' })
+      reply.clearCookie(SESSION_COOKIE, { path: '/' })
+    }
+    return reply.status(204).send()
   })
   app.get('/auth/passkeys', async (req) => ({ items: listPasskeys(ctx, requireBrowserSession(req).actor) }))
   app.delete('/auth/passkeys/:id', async (req, reply) => {

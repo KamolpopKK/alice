@@ -11,7 +11,7 @@ import { isDesktop } from '../platform'
 import { useShellWorkspace } from '../shell/workspace'
 import { Badge, Banner, Button, Icon, LinkButton, SectionHeader, SegmentedControl, Skeleton, useTheme, type ThemePreference } from '../ui'
 import { useLocalWorkspace } from '../workspace-mode'
-import { Passkeys } from './passkeys'
+import { Passkeys, TrustedBrowsers } from './passkeys'
 
 const AdminSection = lazy(() => import('./admin').then((m) => ({ default: m.AdminSection })))
 // เฉพาะ Alice Desktop: โหลดแยก เว็บไม่ต้องโหลดโค้ดฝั่ง native
@@ -215,6 +215,7 @@ function Devices() {
       </div>
       <ClientSessions title="Your signed-in devices" />
       {!isDesktop && passkeys && actor?.emailVerified && <Passkeys />}
+      {!isDesktop && passkeys && actor?.isOwner && actor.emailVerified && <TrustedBrowsers />}
     </div>
   )
 }
