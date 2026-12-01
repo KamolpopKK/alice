@@ -1,5 +1,12 @@
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { emailAddress } from '../shared/contracts'
+
+export interface EmailAuthConfig {
+  smtpUrl: URL
+  from: string
+  secret: string
+}
 
 export interface AliceConfig {
   env: 'development' | 'production' | 'test'
@@ -12,6 +19,7 @@ export interface AliceConfig {
   publicUrlExplicit: boolean
   cookieSecure: boolean
   bootstrapToken: string | null
+  emailAuth?: EmailAuthConfig
   webDir: string
   /** Standalone agent tooling served under `/downloads/`. */
   downloadsDir: string
@@ -109,6 +117,29 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AliceConfig {
     problems.push('ALICE_BOOTSTRAP_TOKEN must be at least 24 characters (generate one with: openssl rand -hex 24)')
   }
 
+  let emailAuth: EmailAuthConfig | undefined
+  const smtpUrl = env.ALICE_SMTP_URL
+  const smtpFrom = env.ALICE_SMTP_FROM
+  const otpSecret = env.ALICE_EMAIL_OTP_SECRET
+  if (smtpUrl || smtpFrom || otpSecret) {
+    const sender = emailAddress.safeParse(smtpFrom)
+    if (!sender.success) problems.push('ALICE_SMTP_FROM must be an email address')
+    if (!otpSecret || otpSecret.length < 32) problems.push('ALICE_EMAIL_OTP_SECRET must contain at least 32 characters')
+    if (nodeEnv === 'production' && publicUrl?.protocol !== 'https:') {
+      problems.push('ALICE_PUBLIC_URL must use https:// when email authentication is configured')
+    }
+    try {
+      if (!smtpUrl) throw new Error('missing SMTP URL')
+      const url = new URL(smtpUrl)
+      if (!['smtp:', 'smtps:'].includes(url.protocol) || !url.hostname || (url.pathname && url.pathname !== '/') || url.search || url.hash) {
+        throw new Error('invalid SMTP URL')
+      }
+      if (sender.success && otpSecret) emailAuth = { smtpUrl: url, from: sender.data, secret: otpSecret }
+    } catch {
+      problems.push('ALICE_SMTP_URL must be an smtp:// or smtps:// URL without a path, query, or fragment')
+    }
+  }
+
   const positiveInt = (name: string, raw: string | undefined, fallback: number) => {
     if (raw === undefined || raw === '') return fallback
     const n = Number(raw)
@@ -137,6 +168,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AliceConfig {
     publicUrlExplicit: publicUrl !== null,
     cookieSecure: resolvedPublicUrl.protocol === 'https:',
     bootstrapToken,
+    ...(emailAuth ? { emailAuth } : {}),
     webDir: path.resolve(env.ALICE_WEB_DIR || path.join(packageRoot(), 'dist', 'web')),
     downloadsDir: path.resolve(env.ALICE_DOWNLOADS_DIR || path.join(packageRoot(), 'dist', 'downloads')),
     logLevel: env.ALICE_LOG_LEVEL || (nodeEnv === 'test' ? 'warn' : 'info'),

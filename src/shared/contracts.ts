@@ -19,6 +19,11 @@ export const bootstrapInput = z.object({
   password: passwordSchema,
 })
 export const loginInput = z.object({ username: z.string().trim().min(1).max(64), password: z.string().min(1).max(256) })
+export const emailAddress = z.string().trim().max(254).pipe(z.email())
+export const EMAIL_AUTH_PURPOSES = ['sign-in', 'join', 'bootstrap', 'migrate', 'device', 'recovery'] as const
+export type EmailAuthPurpose = (typeof EMAIL_AUTH_PURPOSES)[number]
+export const startEmailAuthInput = z.object({ email: emailAddress, purpose: z.enum(EMAIL_AUTH_PURPOSES) })
+export const verifyEmailAuthInput = z.object({ code: z.string().regex(/^\d{8}$/) })
 export const createInviteInput = z.object({
   note: z.string().trim().max(200).default(''),
   expiresInHours: z.number().int().min(1).max(24 * 30).default(72),

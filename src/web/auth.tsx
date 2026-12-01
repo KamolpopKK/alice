@@ -7,6 +7,7 @@ import { isDesktop } from './platform'
 interface AuthState {
   actor: PublicActor | null
   bootstrapped: boolean
+  emailAuth: boolean
   loading: boolean
   signOut: () => Promise<void>
   refresh: () => Promise<void>
@@ -36,6 +37,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value: AuthState = {
     actor: me.data ?? null,
     bootstrapped: state.data?.bootstrapped ?? true,
+    emailAuth: state.data?.emailAuth ?? false,
     loading: me.isLoading || state.isLoading,
     signOut: async () => {
       if (isDesktop) {

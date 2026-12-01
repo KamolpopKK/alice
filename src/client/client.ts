@@ -12,6 +12,7 @@ import type {
   ClientSessionInfo,
   DeviceAuthorization,
   DeviceRequestInfo,
+  EmailAuthPurpose,
   deviceAuthorizeInput,
   AgentTokenInfo,
   Comment,
@@ -194,11 +195,14 @@ export class AliceClient {
   }
 
   readonly auth = {
-    state: () => this.get<{ bootstrapped: boolean }>('/auth/state'),
+    state: () => this.get<{ bootstrapped: boolean; emailAuth?: boolean }>('/auth/state'),
     me: () => this.get<{ actor: PublicActor; csrfToken: string | null; via?: string }>('/auth/me'),
     login: (input: In<typeof loginInput>) => this.call<SignedIn>('POST', '/auth/login', { body: input }),
     bootstrap: (input: In<typeof bootstrapInput>) => this.call<SignedIn>('POST', '/auth/bootstrap', { body: input }),
     logout: () => this.call<{ ok: true }>('POST', '/auth/logout', { body: {} }),
+    startEmail: (input: { email: string; purpose: EmailAuthPurpose }) =>
+      this.call<{ sent: true }>('POST', '/auth/email/start', { body: input }),
+    verifyEmail: (code: string) => this.call<{ verified: true }>('POST', '/auth/email/verify', { body: { code } }),
     /** Rotates a native client's refresh credential. */
     refresh: (refreshToken: string) => this.call<ClientCredentials>('POST', '/auth/refresh', { body: { refreshToken } }),
     /** Revokes a session using only its refresh credential (always succeeds; reveals nothing). */

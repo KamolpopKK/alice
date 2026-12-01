@@ -7,10 +7,13 @@ import {
   createInviteInput,
   issueTokenInput,
   loginInput,
+  startEmailAuthInput,
+  verifyEmailAuthInput,
 } from '../../shared/contracts'
 import type { AppContext } from '../context'
 import { getPublicActor, listActors } from '../domain/actors'
 import { revokeCurrentClientSession } from '../domain/client-sessions'
+import { EMAIL_AUTH_COOKIE, EMAIL_AUTH_TTL_SECONDS, emailAuthAvailable, startEmailAuth, verifyEmailAuth } from '../domain/email-auth'
 import {
   acceptInvite,
   bootstrapOwner,
@@ -35,7 +38,29 @@ import { parse } from './validate'
 const idParam = z.object({ id: z.string().min(1).max(64) })
 
 export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): void {
-  app.get('/auth/state', async () => ({ bootstrapped: isBootstrapped(ctx) }))
+  app.get('/auth/state', async () => ({
+    bootstrapped: isBootstrapped(ctx),
+    ...(emailAuthAvailable(ctx) ? { emailAuth: true } : {}),
+  }))
+
+  app.post('/auth/email/start', { config: authRateLimit(ctx) }, async (req, reply) => {
+    const { email, purpose } = parse(startEmailAuthInput, req.body)
+    const token = await startEmailAuth(ctx, email, purpose, req.ip)
+    reply.setCookie(EMAIL_AUTH_COOKIE, token, {
+      path: '/',
+      httpOnly: true,
+      sameSite: 'strict',
+      secure: ctx.config.cookieSecure,
+      maxAge: EMAIL_AUTH_TTL_SECONDS,
+    })
+    return reply.status(202).send({ sent: true })
+  })
+
+  app.post('/auth/email/verify', { config: authRateLimit(ctx) }, async (req) => {
+    const { code } = parse(verifyEmailAuthInput, req.body)
+    verifyEmailAuth(ctx, req.cookies[EMAIL_AUTH_COOKIE], code)
+    return { verified: true }
+  })
 
   app.post('/auth/bootstrap', { config: authRateLimit(ctx) }, async (req, reply) => {
     const input = parse(bootstrapInput, req.body)

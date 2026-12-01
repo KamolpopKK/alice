@@ -14,6 +14,9 @@ services:
       ALICE_ALLOW_INSECURE_HTTP: ${ALICE_ALLOW_INSECURE_HTTP:-false}
       ALICE_TRUST_PROXY: ${ALICE_TRUST_PROXY:-false}
       ALICE_LOG_LEVEL: ${ALICE_LOG_LEVEL:-info}
+      ALICE_SMTP_URL: ${ALICE_SMTP_URL:-}
+      ALICE_SMTP_FROM: ${ALICE_SMTP_FROM:-}
+      ALICE_EMAIL_OTP_SECRET: ${ALICE_EMAIL_OTP_SECRET:-}
     volumes:
       - alice-data:/data
 

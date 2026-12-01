@@ -7,6 +7,7 @@ import { useAuth } from '../auth'
 import { ErrorMessage, PasswordInput, TextInput } from '../components/ui'
 import { AuthShell } from '../brand'
 import { safeReturnPath } from '../navigation'
+import type { EmailAuthPurpose } from '../../shared/contracts'
 
 // ทั้ง 4 สถานะ (sign in, setup, invite ใช้ได้/ใช้ไม่ได้) ใช้ฉากเดียวกัน — ดู AuthShell
 const AuthCard = AuthShell
@@ -29,12 +30,61 @@ function useSubmit<T>(fn: () => Promise<T>, onDone: (value: T) => void | Promise
   return { submit, error, busy }
 }
 
+export function EmailVerificationForm({ purpose, onVerified }: {
+  purpose: EmailAuthPurpose
+  onVerified: () => void | Promise<void>
+}) {
+  const [email, setEmail] = useState('')
+  const [code, setCode] = useState('')
+  const [step, setStep] = useState<'email' | 'code' | 'verified'>('email')
+  const send = useSubmit(
+    () => client.auth.startEmail({ email, purpose }),
+    () => {
+      setCode('')
+      setStep('code')
+    },
+  )
+  const verify = useSubmit(
+    () => client.auth.verifyEmail(code),
+    async () => {
+      await onVerified()
+      setStep('verified')
+    },
+  )
+  if (step === 'verified') return <p role="status">Email verified.</p>
+  if (step === 'email') {
+    return (
+      <form onSubmit={send.submit} className="stack">
+        <TextInput label="Email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+        <ErrorMessage error={send.error} />
+        <button className="primary" type="submit" disabled={send.busy}>{send.busy ? 'Sending…' : 'Send code'}</button>
+      </form>
+    )
+  }
+  return (
+    <div className="stack">
+      <p role="status">Check your email for an 8-digit code.</p>
+      <form onSubmit={verify.submit} className="stack">
+        <TextInput label="Verification code" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} pattern="[0-9]{8}" maxLength={8} required autoFocus />
+        <ErrorMessage error={verify.error} />
+        <button className="primary" type="submit" disabled={verify.busy || send.busy}>{verify.busy ? 'Verifying…' : 'Verify email'}</button>
+      </form>
+      <form onSubmit={send.submit} className="stack">
+        <ErrorMessage error={send.error} />
+        <button type="submit" disabled={send.busy || verify.busy}>{send.busy ? 'Sending…' : 'Send a new code'}</button>
+        <button type="button" disabled={send.busy || verify.busy} onClick={() => setStep('email')}>Change email</button>
+      </form>
+    </div>
+  )
+}
+
 export function LoginPage() {
-  const { refresh } = useAuth()
+  const { refresh, emailAuth } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const [verifyEmail, setVerifyEmail] = useState(false)
   const { submit, error, busy } = useSubmit(
     () => client.auth.login({ username, password }),
     async () => {
@@ -44,14 +94,15 @@ export function LoginPage() {
   )
   return (
     <AuthCard title="Sign in" voice="login">
-      <form onSubmit={submit} className="stack">
+      {emailAuth && verifyEmail ? <EmailVerificationForm purpose="sign-in" onVerified={() => undefined} /> : <form onSubmit={submit} className="stack">
         <TextInput label="Username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required autoFocus />
         <PasswordInput label="Password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
         <ErrorMessage error={error} />
         <button className="primary" type="submit" disabled={busy}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
-      </form>
+      </form>}
+      {emailAuth && <button type="button" onClick={() => setVerifyEmail(!verifyEmail)}>{verifyEmail ? 'Sign in with username' : 'Verify your email'}</button>}
     </AuthCard>
   )
 }

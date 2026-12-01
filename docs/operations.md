@@ -33,6 +33,9 @@ maintenance operations.
 | `ALICE_ALLOW_INSECURE_HTTP` | `false` | Permit a plain-http public URL in production on a private network. |
 | `ALICE_LOG_LEVEL` | `info` | Secrets are redacted from logs. |
 | `ALICE_AUTH_RATE_LIMIT` | `20` | Sign-in/bootstrap/invite attempts per IP per minute. |
+| `ALICE_SMTP_URL` | — | SMTP connection URL for emailed verification codes. Use `smtps://` for implicit TLS or `smtp://` with required STARTTLS. |
+| `ALICE_SMTP_FROM` | — | Sender address for verification emails. |
+| `ALICE_EMAIL_OTP_SECRET` | — | Random server secret of at least 32 characters. Rotation invalidates outstanding codes. |
 | `ALICE_MCP_RATE_LIMIT` | `600` | MCP requests per token per minute. |
 | `ALICE_CLIENT_RATE_LIMIT` | `1200` | Client API requests per session (Web, Desktop, CLI) per minute. |
 | `ALICE_DEVICE_RATE_LIMIT` | `60` | Device sign-in requests, polls and code checks per address per minute. |
@@ -42,6 +45,10 @@ maintenance operations.
 
 Invalid security-sensitive configuration stops startup with a message naming the variable (values are
 never printed).
+
+Configure the three email settings together. Production email verification requires an HTTPS
+public origin. Codes are valid for 10 minutes and can be tried five times. Keep SMTP credentials
+and the verification secret outside source control.
 
 `compose.yaml` also reads these from `.env`:
 

@@ -710,6 +710,29 @@ export const MIGRATIONS: Migration[] = [
       ) STRICT;
     `,
   },
+  {
+    version: 21,
+    name: 'email_auth_challenges',
+    sql: `
+      CREATE TABLE email_auth_challenges (
+        token_hash TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        email TEXT NOT NULL,
+        email_key TEXT NOT NULL,
+        ip_hash TEXT NOT NULL,
+        purpose TEXT NOT NULL,
+        code_hash TEXT,
+        issued_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        verified_at INTEGER,
+        consumed_at INTEGER
+      ) STRICT;
+      CREATE INDEX email_auth_email_window ON email_auth_challenges(workspace_id, email_key, issued_at);
+      CREATE INDEX email_auth_ip_window ON email_auth_challenges(workspace_id, ip_hash, issued_at);
+      CREATE INDEX email_auth_expiry ON email_auth_challenges(expires_at);
+    `,
+  },
 ]
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version
