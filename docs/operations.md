@@ -9,12 +9,13 @@ All commands below run with the same environment as the server. In Compose, pref
 
 ## First-time setup
 
-1. Start Alice and open `ALICE_PUBLIC_URL/setup`.
+1. Configure HTTPS and SMTP, then start Alice and open `ALICE_PUBLIC_URL/setup`.
 2. Enter the bootstrap token: the value of `ALICE_BOOTSTRAP_TOKEN`, or, if unset, the contents of
    `<data dir>/bootstrap-token` (written with mode `0600`; inside Docker:
    `docker compose exec alice cat /data/bootstrap-token`). The file is deleted once the owner exists.
-3. Create the owner account. Bootstrap can only happen once.
-4. From **Admin**, create one-time invite links for teammates (no email server needed) and create
+3. Verify the Owner’s email with the emailed code and create a passkey. Bootstrap can only happen
+   once. The Owner uses both email and a passkey each time they start a new web session.
+4. From **Admin**, create one-time invite links for teammates and create
    agent identities. Each agent token is shown exactly once; only its hash is stored. Tokens can be
    rotated or revoked at any time, and their last-used time is shown.
 

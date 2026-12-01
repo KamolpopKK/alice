@@ -20,6 +20,7 @@ import { newId, nowIso, randomBase32 } from '../ids'
 import { mutate, type Mutation } from './activity'
 import { type Actor, findActorRow, getPublicActor, requireOwner, toActor } from './actors'
 import { consumeEmailProof, emailAuthAvailable, verifiedEmail } from './email-auth'
+import { finishRegistration, storePasskey } from './passkeys'
 
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000
 const LAST_SEEN_RESOLUTION_MS = 5 * 60 * 1000
@@ -99,23 +100,39 @@ export function addVerifiedHuman(m: Mutation, input: { email: string; emailKey: 
 }
 
 export async function bootstrapOwner(ctx: AppContext, input: z.infer<typeof bootstrapInput>): Promise<PublicActor> {
-  if (isBootstrapped(ctx)) throw new AliceError('INVALID_STATE', 'This installation already has an owner')
-  const expected = expectedBootstrapToken(ctx)
-  if (!expected || !safeEqual(sha256(input.bootstrapToken), sha256(expected))) {
-    throw new AliceError('UNAUTHENTICATED', 'The bootstrap token is not valid')
-  }
+  if (ctx.config.requireVerifiedBootstrap) throw new AliceError('INVALID_STATE', 'Set up email verification and a passkey to create the Owner account.')
+  requireBootstrapToken(ctx, input.bootstrapToken)
   const passwordHash = await hashPassword(input.password)
   const { value: id } = mutate(ctx, null, (m) => {
-    // ตรวจซ้ำใน transaction กัน bootstrap พร้อมกันสองครั้ง
-    if (m.db.prepare('SELECT 1 FROM actors WHERE workspace_id = ? AND is_owner = 1').get(m.workspaceId)) {
-      throw new AliceError('INVALID_STATE', 'This installation already has an owner')
-    }
+    requireBootstrapToken(ctx, input.bootstrapToken)
     const ownerId = insertHuman(m, { username: input.username, displayName: input.displayName, passwordHash, isOwner: true })
     m.record({ verb: 'workspace.bootstrapped', resource: { type: 'actor', id: ownerId }, data: { displayName: input.displayName } })
     return ownerId
   })
   fs.rmSync(bootstrapFile(ctx), { force: true })
   return getPublicActor(ctx.db, id)
+}
+
+export function requireBootstrapToken(ctx: AppContext, token: string): void {
+  if (isBootstrapped(ctx)) throw new AliceError('INVALID_STATE', 'This installation already has an owner')
+  const expected = expectedBootstrapToken(ctx)
+  if (!expected || !safeEqual(sha256(token), sha256(expected))) {
+    throw new AliceError('UNAUTHENTICATED', 'The bootstrap token is not valid')
+  }
+}
+
+export function finishVerifiedBootstrap(ctx: AppContext, input: { bootstrapToken: string; displayName: string }, emailToken: string | undefined, registration: Awaited<ReturnType<typeof finishRegistration>>) {
+  const { value } = mutate(ctx, null, (m) => {
+    requireBootstrapToken(ctx, input.bootstrapToken)
+    const proof = verifiedEmail(ctx, emailToken, 'bootstrap')
+    const id = addVerifiedHuman(m, { ...proof, displayName: input.displayName, isOwner: true })
+    storePasskey(m, id, 'Primary passkey', registration)
+    consumeEmailProof(ctx, proof.proofId)
+    m.record({ verb: 'workspace.bootstrapped', resource: { type: 'actor', id } }, id)
+    return { actor: getPublicActor(ctx.db, id), session: createSession(ctx, id, 'email-passkey') }
+  })
+  fs.rmSync(bootstrapFile(ctx), { force: true })
+  return value
 }
 
 // ---------- Sessions ----------
@@ -126,14 +143,20 @@ export interface IssuedSession {
   expiresAt: string
 }
 
-export function createSession(ctx: AppContext, actorId: string): IssuedSession {
+export type WebAuthMethod = 'legacy' | 'email' | 'passkey' | 'email-passkey'
+
+export function createSession(ctx: AppContext, actorId: string, method: WebAuthMethod = 'legacy'): IssuedSession {
+  const actor = findActorRow(ctx.db, actorId)
+  if (actor?.is_owner && actor.email_verified_at && method !== 'email-passkey') {
+    throw new AliceError('FORBIDDEN', 'Owner sign-in requires email verification and a passkey.')
+  }
   const token = generateSecret(SESSION_PREFIX, 48)
   const csrfToken = randomBase32(32)
   const now = new Date()
   const expiresAt = new Date(now.getTime() + SESSION_TTL_MS).toISOString()
   ctx.db
-    .prepare('INSERT INTO sessions (id, token_hash, actor_id, csrf_token, created_at, last_seen_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(newId('ses'), sha256(token), actorId, csrfToken, now.toISOString(), now.toISOString(), expiresAt)
+    .prepare('INSERT INTO sessions (id, token_hash, actor_id, csrf_token, created_at, last_seen_at, expires_at, auth_method) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(newId('ses'), sha256(token), actorId, csrfToken, now.toISOString(), now.toISOString(), expiresAt, method)
   return { token, csrfToken, expiresAt }
 }
 
@@ -141,20 +164,22 @@ export interface ResolvedSession {
   sessionId: string
   actor: Actor
   csrfToken: string
+  method: WebAuthMethod
 }
 
 export function resolveSession(ctx: AppContext, token: string): ResolvedSession | null {
   if (!token.startsWith(SESSION_PREFIX)) return null
   const row = ctx.db
-    .prepare('SELECT id, actor_id, csrf_token, last_seen_at, expires_at, revoked_at FROM sessions WHERE token_hash = ?')
-    .get(sha256(token)) as { id: string; actor_id: string; csrf_token: string; last_seen_at: string; expires_at: string; revoked_at: string | null } | undefined
+    .prepare('SELECT id, actor_id, csrf_token, last_seen_at, expires_at, revoked_at, auth_method FROM sessions WHERE token_hash = ?')
+    .get(sha256(token)) as { id: string; actor_id: string; csrf_token: string; last_seen_at: string; expires_at: string; revoked_at: string | null; auth_method: WebAuthMethod } | undefined
   if (!row || row.revoked_at || Date.parse(row.expires_at) <= Date.now()) return null
   const actorRow = findActorRow(ctx.db, row.actor_id)
   if (!actorRow || actorRow.deactivated_at || actorRow.workspace_id !== ctx.workspaceId) return null
+  if (actorRow.is_owner && actorRow.email_verified_at && row.auth_method !== 'email-passkey') return null
   if (Date.now() - Date.parse(row.last_seen_at) > LAST_SEEN_RESOLUTION_MS) {
     ctx.db.prepare('UPDATE sessions SET last_seen_at = ? WHERE id = ?').run(nowIso(), row.id)
   }
-  return { sessionId: row.id, actor: toActor(actorRow), csrfToken: row.csrf_token }
+  return { sessionId: row.id, actor: toActor(actorRow), csrfToken: row.csrf_token, method: row.auth_method }
 }
 
 export function revokeSession(ctx: AppContext, sessionId: string): void {
@@ -268,7 +293,7 @@ export function acceptVerifiedInvite(ctx: AppContext, input: z.infer<typeof acce
     consumeEmailProof(ctx, proof.proofId)
     m.record({ verb: 'invite.accepted', resource: { type: 'actor', id }, data: { inviteId: row.id, displayName: input.displayName } }, id)
     m.invalidate({ type: 'actor', id })
-    return { actor: getPublicActor(ctx.db, id), session: createSession(ctx, id) }
+    return { actor: getPublicActor(ctx.db, id), session: createSession(ctx, id, 'email') }
   })
   return value
 }
@@ -281,13 +306,21 @@ export function findVerifiedHuman(ctx: AppContext, emailKey: string): Actor | nu
   return actor ? toActor(actor) : null
 }
 
+export function verifiedOwnerEmail(ctx: AppContext, proofToken: string | undefined, purpose: 'sign-in' | 'device' | 'recovery') {
+  const proof = verifiedEmail(ctx, proofToken, purpose)
+  const actor = findVerifiedHuman(ctx, proof.emailKey)
+  if (!actor?.isOwner) throw new AliceError('FORBIDDEN', 'The verified email must belong to the Owner account.')
+  return { proof, actor }
+}
+
 export function signInVerifiedMember(ctx: AppContext, proofToken: string | undefined) {
   return ctx.db.transaction(() => {
     const proof = verifiedEmail(ctx, proofToken, 'sign-in')
     const actor = findVerifiedHuman(ctx, proof.emailKey)
-    if (!actor || actor.isOwner) throw new AliceError('FORBIDDEN', 'This account cannot sign in with email alone.')
+    if (!actor) throw new AliceError('FORBIDDEN', 'This account cannot sign in with email alone.')
+    if (actor.isOwner) return { passkeyRequired: true as const }
     consumeEmailProof(ctx, proof.proofId)
-    return { actor: getPublicActor(ctx.db, actor.id), session: createSession(ctx, actor.id) }
+    return { actor: getPublicActor(ctx.db, actor.id), session: createSession(ctx, actor.id, 'email') }
   })()
 }
 

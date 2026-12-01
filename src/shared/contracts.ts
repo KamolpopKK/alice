@@ -22,7 +22,8 @@ export const loginInput = z.object({ username: z.string().trim().min(1).max(64),
 export const emailAddress = z.string().trim().max(254).pipe(z.email())
 export const EMAIL_AUTH_PURPOSES = ['sign-in', 'join', 'bootstrap', 'migrate', 'device', 'recovery'] as const
 export type EmailAuthPurpose = (typeof EMAIL_AUTH_PURPOSES)[number]
-export const startEmailAuthInput = z.object({ email: emailAddress, purpose: z.enum(EMAIL_AUTH_PURPOSES) })
+export const bootstrapTokenInput = z.object({ bootstrapToken: z.string().min(1).max(512) })
+export const startEmailAuthInput = z.object({ email: emailAddress, purpose: z.enum(EMAIL_AUTH_PURPOSES), bootstrapToken: bootstrapTokenInput.shape.bootstrapToken.optional() })
 export const verifyEmailAuthInput = z.object({ code: z.string().regex(/^\d{8}$/) })
 export const createAccessRequestInput = z.object({ displayName: displayNameSchema })
 export const decideAccessRequestInput = z.object({ decision: z.enum(['approved', 'rejected']) })
@@ -36,6 +37,7 @@ export interface AccessRequest {
   decidedBy: string | null
 }
 export const passkeyNameInput = z.object({ name: z.string().trim().min(1).max(80) })
+export const verifiedBootstrapInput = bootstrapTokenInput.extend({ displayName: displayNameSchema })
 export const passkeyResponseInput = z.object({
   credential: z.looseObject({ id: z.string().min(1).max(1024), response: z.record(z.string(), z.unknown()) }),
 })

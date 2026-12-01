@@ -68,6 +68,6 @@ export function finishAccessRequest(ctx: AppContext, token: string | undefined) 
     const actor = request?.status === 'approved' ? findVerifiedHuman(ctx, proof.emailKey) : null
     if (!actor || actor.isOwner) throw new AliceError('FORBIDDEN', 'This access request does not grant membership.')
     consumeEmailProof(ctx, proof.proofId)
-    return { actor: getPublicActor(ctx.db, actor.id), session: createSession(ctx, actor.id) }
+    return { actor: getPublicActor(ctx.db, actor.id), session: createSession(ctx, actor.id, 'email') }
   })()
 }

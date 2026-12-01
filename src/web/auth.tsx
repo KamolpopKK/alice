@@ -10,6 +10,7 @@ interface AuthState {
   emailAuth: boolean
   verifiedMembership: boolean
   passkeys: boolean
+  verifiedBootstrap: boolean
   loading: boolean
   signOut: () => Promise<void>
   refresh: () => Promise<void>
@@ -42,6 +43,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     emailAuth: state.data?.emailAuth ?? false,
     verifiedMembership: state.data?.verifiedMembership ?? false,
     passkeys: state.data?.passkeys ?? false,
+    verifiedBootstrap: state.data?.verifiedBootstrap ?? false,
     loading: me.isLoading || state.isLoading,
     signOut: async () => {
       if (isDesktop) {

@@ -3,6 +3,8 @@ import { test as base, expect } from '@playwright/test'
 import { startApp, type RunningApp } from '../helpers/app'
 import { bootstrapOwner } from '../helpers/client'
 import { startSmtp } from '../helpers/smtp'
+import Database from 'better-sqlite3'
+import path from 'node:path'
 
 // spec นี้ต้องการ server ที่ยังไม่ bootstrap จึงไม่ใช้ fixture owner
 const test = base.extend<Record<never, never>, { app: RunningApp }>({
@@ -127,6 +129,63 @@ test('a verified applicant waits for the Owner to approve access', async ({ page
     await page.getByRole('button', { name: 'Check status' }).click()
     await expect(page.getByRole('status').filter({ hasText: 'Your request was approved' })).toBeVisible()
     await page.getByRole('button', { name: 'Enter Alice' }).click()
+    await expect(accountButton(page)).toBeVisible()
+  } finally {
+    await server.stop()
+    await smtp.stop()
+  }
+})
+
+test('Owner setup and new web sign-in require email plus a passkey', async ({ page }) => {
+  const smtp = await startSmtp()
+  const server = await startApp({ env: { ...smtp.env, ALICE_HOST: 'localhost', ALICE_REQUIRE_VERIFIED_BOOTSTRAP: 'true' } })
+  const url = new URL(server.url)
+  url.hostname = 'localhost'
+  const ownerAddress = 'owner@example.test'
+  try {
+    const webauthn = await page.context().newCDPSession(page)
+    await webauthn.send('WebAuthn.enable')
+    const addAuthenticator = () => webauthn.send('WebAuthn.addVirtualAuthenticator', {
+      options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+    })
+    const main = await addAuthenticator()
+    await page.goto(url.href)
+    await page.getByLabel('Bootstrap token', { exact: true }).fill(server.env.ALICE_BOOTSTRAP_TOKEN)
+    await page.getByLabel('Email', { exact: true }).fill(ownerAddress)
+    await page.getByRole('button', { name: 'Send code' }).click()
+    await expect(page.getByLabel('Verification code')).toBeVisible()
+    await page.getByLabel('Verification code').fill(smtp.lastCode() ?? '')
+    await page.getByRole('button', { name: 'Verify email' }).click()
+    expect((await page.request.get(new URL('/api/auth/me', url).href)).status()).toBe(401)
+    await page.getByLabel('Display name').fill('Verified Owner')
+    await page.getByRole('button', { name: 'Create Owner passkey' }).click()
+    await expect(accountButton(page)).toBeVisible()
+
+    await webauthn.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId: main.authenticatorId })
+    await addAuthenticator()
+    await page.goto(new URL('/settings/devices', url).href)
+    await page.getByLabel('Passkey name').fill('Backup key')
+    await page.getByRole('button', { name: 'Add passkey' }).click()
+    await expect(page.getByRole('button', { name: 'Remove Backup key' })).toBeVisible()
+    await signOut(page)
+    await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
+    await expect(page.getByRole('alert').filter({ hasText: 'Owner sign-in requires email verification' })).toBeVisible()
+
+    const db = new Database(path.join(server.dataDir, 'alice.db'))
+    try {
+      db.prepare('UPDATE email_auth_challenges SET issued_at = issued_at - 30001 WHERE email = ?').run(ownerAddress)
+    } finally {
+      db.close()
+    }
+    await page.getByRole('button', { name: 'Sign in with email' }).click()
+    await page.getByLabel('Email', { exact: true }).fill(ownerAddress)
+    await page.getByRole('button', { name: 'Send code' }).click()
+    await expect(page.getByLabel('Verification code')).toBeVisible()
+    await page.getByLabel('Verification code').fill(smtp.lastCode() ?? '')
+    await page.getByRole('button', { name: 'Verify email' }).click()
+    await expect(page.getByRole('button', { name: 'Continue with your Owner passkey' })).toBeVisible()
+    expect((await page.request.get(new URL('/api/auth/me', url).href)).status()).toBe(401)
+    await page.getByRole('button', { name: 'Continue with your Owner passkey' }).click()
     await expect(accountButton(page)).toBeVisible()
   } finally {
     await server.stop()

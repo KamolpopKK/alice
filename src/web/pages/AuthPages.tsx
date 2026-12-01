@@ -30,15 +30,16 @@ function useSubmit<T>(fn: () => Promise<T>, onDone: (value: T) => void | Promise
   return { submit, error, busy }
 }
 
-export function EmailVerificationForm({ purpose, onVerified }: {
+export function EmailVerificationForm({ purpose, bootstrapToken, onVerified }: {
   purpose: EmailAuthPurpose
+  bootstrapToken?: string
   onVerified: () => void | Promise<void>
 }) {
   const [email, setEmail] = useState('')
   const [code, setCode] = useState('')
   const [step, setStep] = useState<'email' | 'code' | 'verified'>('email')
   const send = useSubmit(
-    () => client.auth.startEmail({ email, purpose }),
+    () => client.auth.startEmail({ email, purpose, bootstrapToken }),
     () => {
       setCode('')
       setStep('code')
@@ -91,6 +92,7 @@ export function LoginPage() {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [verifyEmail, setVerifyEmail] = useState(false)
+  const [ownerPasskey, setOwnerPasskey] = useState(false)
   const signedIn = async () => {
     await refresh()
     navigate(safeReturnPath(location.state), { replace: true })
@@ -102,14 +104,16 @@ export function LoginPage() {
   const passkey = useSubmit(async () => {
     const { browserSupportsWebAuthn, startAuthentication } = await import('@simplewebauthn/browser')
     if (!browserSupportsWebAuthn()) throw new Error('Passkeys are unavailable in this browser. Try email sign-in.')
-    const optionsJSON = await client.auth.passkeySignInOptions()
-    return client.auth.verifyPasskeySignIn(await startAuthentication({ optionsJSON }))
+    const optionsJSON = await (ownerPasskey ? client.auth.ownerPasskeyOptions() : client.auth.passkeySignInOptions())
+    const credential = await startAuthentication({ optionsJSON })
+    return ownerPasskey ? client.auth.verifyOwnerPasskey(credential) : client.auth.verifyPasskeySignIn(credential)
   }, signedIn)
   return (
     <AuthCard title="Sign in" voice="login">
       {emailAuth && verifyEmail ? <EmailVerificationForm purpose="sign-in" onVerified={async () => {
-        await client.auth.emailSession()
-        await signedIn()
+        const result = await client.auth.emailSession()
+        if ('passkeyRequired' in result) setOwnerPasskey(true)
+        else await signedIn()
       }} /> : <form onSubmit={submit} className="stack">
         <TextInput label="Username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required autoFocus />
         <PasswordInput label="Password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
@@ -118,10 +122,10 @@ export function LoginPage() {
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
       </form>}
-      {emailAuth && <button type="button" onClick={() => setVerifyEmail(!verifyEmail)}>{verifyEmail ? 'Sign in with username' : 'Sign in with email'}</button>}
+      {emailAuth && <button type="button" onClick={() => { setOwnerPasskey(false); setVerifyEmail(!verifyEmail) }}>{verifyEmail ? 'Sign in with username' : 'Sign in with email'}</button>}
       {passkeys && <form onSubmit={passkey.submit} className="stack">
         <ErrorMessage error={passkey.error} />
-        <button type="submit" disabled={passkey.busy}>{passkey.busy ? 'Waiting for passkey…' : 'Sign in with a passkey'}</button>
+        <button type="submit" disabled={passkey.busy}>{passkey.busy ? 'Waiting for passkey…' : ownerPasskey ? 'Continue with your Owner passkey' : 'Sign in with a passkey'}</button>
       </form>}
       {emailAuth && <Link to="/join" state={location.state}>Request access</Link>}
     </AuthCard>
@@ -223,6 +227,42 @@ function AccountFields(props: {
 }
 
 export function SetupPage() {
+  const { verifiedBootstrap } = useAuth()
+  return verifiedBootstrap ? <VerifiedSetupPage /> : <LegacySetupPage />
+}
+
+function VerifiedSetupPage() {
+  const { refresh, emailAuth } = useAuth()
+  const navigate = useNavigate()
+  const [bootstrapToken, setToken] = useState('')
+  const [displayName, setDisplayName] = useState('')
+  const [emailVerified, setEmailVerified] = useState(false)
+  const setup = useSubmit(async () => {
+    const { startRegistration, browserSupportsWebAuthn } = await import('@simplewebauthn/browser')
+    if (!browserSupportsWebAuthn()) throw new Error('Open Alice in a browser that supports passkeys.')
+    const optionsJSON = await client.auth.bootstrapPasskeyOptions(bootstrapToken)
+    return client.auth.bootstrapVerified(bootstrapToken, displayName, await startRegistration({ optionsJSON }))
+  }, async () => {
+    markWhatsNewSeen()
+    await refresh()
+    navigate('/')
+  })
+  return (
+    <AuthCard title="Set up Alice" voice="setup" intro="Verify the Owner’s email and create a passkey.">
+      {emailAuth ? <>
+        <PasswordInput label="Bootstrap token" value={bootstrapToken} onChange={(event) => setToken(event.target.value)} autoComplete="off" required disabled={emailVerified} />
+        {emailVerified ? <form onSubmit={setup.submit} className="stack">
+          <TextInput label="Display name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} maxLength={80} required autoFocus />
+          <ErrorMessage error={setup.error} />
+          <button className="primary" type="submit" disabled={setup.busy}>Create Owner passkey</button>
+          <button type="button" onClick={() => setEmailVerified(false)} disabled={setup.busy}>Verify email again</button>
+        </form> : <EmailVerificationForm purpose="bootstrap" bootstrapToken={bootstrapToken} onVerified={() => setEmailVerified(true)} />}
+      </> : <p role="status">Configure email delivery on the server before creating the Owner account.</p>}
+    </AuthCard>
+  )
+}
+
+function LegacySetupPage() {
   const { refresh } = useAuth()
   const navigate = useNavigate()
   const [bootstrapToken, setToken] = useState('')

@@ -15,11 +15,13 @@ import {
   verifyEmailAuthInput,
   passkeyNameInput,
   passkeyResponseInput,
+  bootstrapTokenInput,
+  verifiedBootstrapInput,
 } from '../../shared/contracts'
 import type { AppContext } from '../context'
 import { getPublicActor, listActors } from '../domain/actors'
 import { revokeCurrentClientSession } from '../domain/client-sessions'
-import { EMAIL_AUTH_COOKIE, EMAIL_AUTH_TTL_SECONDS, emailAuthAvailable, startEmailAuth, verifyEmailAuth } from '../domain/email-auth'
+import { EMAIL_AUTH_COOKIE, EMAIL_AUTH_TTL_SECONDS, consumeEmailProof, emailAuthAvailable, startEmailAuth, verifiedEmail, verifyEmailAuth } from '../domain/email-auth'
 import { decideAccessRequest, finishAccessRequest, getOwnRequest, listAccessRequests, submitAccessRequest } from '../domain/access-requests'
 import { mutate } from '../domain/activity'
 import { AliceError } from '../../shared/errors'
@@ -31,6 +33,7 @@ import {
   acceptInvite,
   acceptVerifiedInvite,
   bootstrapOwner,
+  finishVerifiedBootstrap,
   checkInvite,
   createAgent,
   createInvite,
@@ -43,6 +46,8 @@ import {
   login,
   signInVerifiedMember,
   usesVerifiedMembership,
+  verifiedOwnerEmail,
+  requireBootstrapToken,
   revokeAgentToken,
   revokeInvite,
   revokeSession,
@@ -70,10 +75,12 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
     ...(emailAuthAvailable(ctx) ? { emailAuth: true } : {}),
     ...(usesVerifiedMembership(ctx) ? { verifiedMembership: true } : {}),
     ...(usesVerifiedMembership(ctx) && passkeysAvailable(ctx) ? { passkeys: true } : {}),
+    ...(ctx.config.requireVerifiedBootstrap ? { verifiedBootstrap: true } : {}),
   }))
 
   app.post('/auth/email/start', { config: authRateLimit(ctx) }, async (req, reply) => {
-    const { email, purpose } = parse(startEmailAuthInput, req.body)
+    const { email, purpose, bootstrapToken } = parse(startEmailAuthInput, req.body)
+    if (purpose === 'bootstrap') requireBootstrapToken(ctx, bootstrapToken ?? '')
     const token = await startEmailAuth(ctx, email, purpose, req.ip)
     reply.setCookie(EMAIL_AUTH_COOKIE, token, {
       path: '/',
@@ -91,7 +98,9 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
     return { verified: true }
   })
   app.post('/auth/email/session', { config: authRateLimit(ctx) }, async (req, reply) => {
-    const { actor, session } = signInVerifiedMember(ctx, req.cookies[EMAIL_AUTH_COOKIE])
+    const result = signInVerifiedMember(ctx, req.cookies[EMAIL_AUTH_COOKIE])
+    if ('passkeyRequired' in result) return { passkeyRequired: true }
+    const { actor, session } = result
     reply.clearCookie(EMAIL_AUTH_COOKIE, { path: '/' })
     setSessionCookie(ctx, reply, session)
     return { actor, csrfToken: session.csrfToken }
@@ -127,11 +136,32 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
       const actor = recordPasskeyUse(ctx, proof)
       requireVerifiedPasskeyAccount(ctx, actor)
       if (actor.isOwner) throw new AliceError('FORBIDDEN', 'Owner sign-in requires email verification as well.')
-      return { actor: getPublicActor(ctx.db, actor.id), session: createSession(ctx, actor.id) }
+      return { actor: getPublicActor(ctx.db, actor.id), session: createSession(ctx, actor.id, 'passkey') }
     })()
     reply.clearCookie(PASSKEY_COOKIE, { path: '/' })
     setSessionCookie(ctx, reply, session)
     return { actor, csrfToken: session.csrfToken }
+  })
+  app.post('/auth/passkey/owner/options', { config: authRateLimit(ctx) }, async (req, reply) => {
+    const { proof, actor } = verifiedOwnerEmail(ctx, req.cookies[EMAIL_AUTH_COOKIE], 'sign-in')
+    const { options, token } = await authenticationOptions(ctx, 'owner', proof.proofId, actor.id)
+    setPasskeyCookie(ctx, reply, token)
+    return options
+  })
+  app.post('/auth/passkey/owner/verify', { config: authRateLimit(ctx) }, async (req, reply) => {
+    const { credential } = parse(passkeyResponseInput, req.body)
+    const { proof, actor } = verifiedOwnerEmail(ctx, req.cookies[EMAIL_AUTH_COOKIE], 'sign-in')
+    const assertion = await finishAuthentication(ctx, req.cookies[PASSKEY_COOKIE], credential as unknown as AuthenticationResponseJSON, 'owner', proof.proofId)
+    const session = ctx.db.transaction(() => {
+      const verified = recordPasskeyUse(ctx, assertion)
+      if (!verified.isOwner || verified.id !== actor.id) throw new AliceError('FORBIDDEN', 'Use a passkey for the verified Owner account.')
+      consumeEmailProof(ctx, proof.proofId)
+      return createSession(ctx, actor.id, 'email-passkey')
+    })()
+    reply.clearCookie(EMAIL_AUTH_COOKIE, { path: '/' })
+    reply.clearCookie(PASSKEY_COOKIE, { path: '/' })
+    setSessionCookie(ctx, reply, session)
+    return { actor: getPublicActor(ctx.db, actor.id), csrfToken: session.csrfToken }
   })
   app.post('/auth/passkey/register/options', { config: authRateLimit(ctx) }, async (req, reply) => {
     const { actor, sessionId } = requireBrowserSession(req)
@@ -167,6 +197,26 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
     return reply.status(201).send({ actor, csrfToken: session.csrfToken })
   })
 
+  app.post('/auth/bootstrap/passkey/options', { config: authRateLimit(ctx) }, async (req, reply) => {
+    const { bootstrapToken } = parse(bootstrapTokenInput, req.body)
+    requireBootstrapToken(ctx, bootstrapToken)
+    const proof = verifiedEmail(ctx, req.cookies[EMAIL_AUTH_COOKIE], 'bootstrap')
+    const { options, token } = await registrationOptions(ctx, { actorId: null, name: proof.email, flow: 'bootstrap', binding: proof.proofId })
+    setPasskeyCookie(ctx, reply, token)
+    return options
+  })
+  app.post('/auth/bootstrap/passkey/verify', { config: authRateLimit(ctx) }, async (req, reply) => {
+    const input = parse(verifiedBootstrapInput.and(passkeyResponseInput), req.body)
+    requireBootstrapToken(ctx, input.bootstrapToken)
+    const emailToken = req.cookies[EMAIL_AUTH_COOKIE]
+    const proof = verifiedEmail(ctx, emailToken, 'bootstrap')
+    const registration = await finishRegistration(ctx, req.cookies[PASSKEY_COOKIE], input.credential as unknown as RegistrationResponseJSON, 'bootstrap', proof.proofId)
+    const { actor, session } = finishVerifiedBootstrap(ctx, input, emailToken, registration)
+    reply.clearCookie(EMAIL_AUTH_COOKIE, { path: '/' })
+    reply.clearCookie(PASSKEY_COOKIE, { path: '/' })
+    setSessionCookie(ctx, reply, session)
+    return reply.status(201).send({ actor, csrfToken: session.csrfToken })
+  })
   app.post('/auth/login', { config: authRateLimit(ctx) }, async (req, reply) => {
     const { actor, session } = await login(ctx, parse(loginInput, req.body))
     setSessionCookie(ctx, reply, session)

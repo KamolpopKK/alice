@@ -167,6 +167,9 @@ export function listPasskeys(ctx: AppContext, actor: Actor): PasskeyInfo[] {
 export function revokePasskey(ctx: AppContext, actor: Actor, id: string): void {
   requireVerifiedPasskeyAccount(ctx, actor)
   mutate(ctx, actor, (m) => {
+    if (actor.isOwner && storedPasskeys(ctx, actor.id).length <= 1) {
+      throw new AliceError('INVALID_STATE', 'Add a backup passkey before removing the remaining passkey.')
+    }
     const { changes } = m.db.prepare('UPDATE human_passkeys SET revoked_at = ? WHERE id = ? AND actor_id = ? AND revoked_at IS NULL')
       .run(m.now, id, actor.id)
     if (!changes) throw new AliceError('NOT_FOUND', 'Passkey not found.')

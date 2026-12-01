@@ -793,6 +793,14 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX webauthn_challenges_expiry ON webauthn_challenges(expires_at);
     `,
   },
+  {
+    version: 25,
+    name: 'web_session_auth_method',
+    sql: `
+      ALTER TABLE sessions ADD COLUMN auth_method TEXT NOT NULL DEFAULT 'legacy'
+        CHECK(auth_method IN ('legacy', 'email', 'passkey', 'email-passkey'));
+    `,
+  },
 ]
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version

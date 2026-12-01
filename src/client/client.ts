@@ -199,20 +199,26 @@ export class AliceClient {
   }
 
   readonly auth = {
-    state: () => this.get<{ bootstrapped: boolean; emailAuth?: boolean; verifiedMembership?: boolean; passkeys?: boolean }>('/auth/state'),
+    state: () => this.get<{ bootstrapped: boolean; emailAuth?: boolean; verifiedMembership?: boolean; passkeys?: boolean; verifiedBootstrap?: boolean }>('/auth/state'),
     me: () => this.get<{ actor: PublicActor; csrfToken: string | null; via?: string }>('/auth/me'),
     login: (input: In<typeof loginInput>) => this.call<SignedIn>('POST', '/auth/login', { body: input }),
     bootstrap: (input: In<typeof bootstrapInput>) => this.call<SignedIn>('POST', '/auth/bootstrap', { body: input }),
     logout: () => this.call<{ ok: true }>('POST', '/auth/logout', { body: {} }),
-    startEmail: (input: { email: string; purpose: EmailAuthPurpose }) =>
+    startEmail: (input: { email: string; purpose: EmailAuthPurpose; bootstrapToken?: string }) =>
       this.call<{ sent: true }>('POST', '/auth/email/start', { body: input }),
     verifyEmail: (code: string) => this.call<{ verified: true }>('POST', '/auth/email/verify', { body: { code } }),
-    emailSession: () => this.call<SignedIn>('POST', '/auth/email/session', { body: {} }),
+    emailSession: () => this.call<SignedIn | { passkeyRequired: true }>('POST', '/auth/email/session', { body: {} }),
     joinRequest: () => this.get<{ request: AccessRequest | null }>('/auth/join/request'),
     submitJoinRequest: (displayName: string) => this.call<{ request: AccessRequest }>('POST', '/auth/join/request', { body: { displayName } }),
     joinSession: () => this.call<SignedIn>('POST', '/auth/join/session', { body: {} }),
     passkeySignInOptions: () => this.call<PublicKeyCredentialRequestOptionsJSON>('POST', '/auth/passkey/sign-in/options', { body: {} }),
     verifyPasskeySignIn: (credential: AuthenticationResponseJSON) => this.call<SignedIn>('POST', '/auth/passkey/sign-in/verify', { body: { credential } }),
+    ownerPasskeyOptions: () => this.call<PublicKeyCredentialRequestOptionsJSON>('POST', '/auth/passkey/owner/options', { body: {} }),
+    verifyOwnerPasskey: (credential: AuthenticationResponseJSON) => this.call<SignedIn>('POST', '/auth/passkey/owner/verify', { body: { credential } }),
+    bootstrapPasskeyOptions: (bootstrapToken: string) =>
+      this.call<PublicKeyCredentialCreationOptionsJSON>('POST', '/auth/bootstrap/passkey/options', { body: { bootstrapToken } }),
+    bootstrapVerified: (bootstrapToken: string, displayName: string, credential: RegistrationResponseJSON) =>
+      this.call<SignedIn>('POST', '/auth/bootstrap/passkey/verify', { body: { bootstrapToken, displayName, credential } }),
     passkeyRegistrationOptions: () => this.call<PublicKeyCredentialCreationOptionsJSON>('POST', '/auth/passkey/register/options', { body: {} }),
     registerPasskey: (name: string, credential: RegistrationResponseJSON) =>
       this.call<{ passkey: PasskeyInfo }>('POST', '/auth/passkey/register/verify', { body: { credential, name } }),
