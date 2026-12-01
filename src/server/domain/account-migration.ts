@@ -5,7 +5,7 @@ import { mutate } from './activity'
 import { findActorRow, getPublicActor, type Actor } from './actors'
 import { consumeEmailProof, emailAuthAvailable, startEmailAuth, verifiedEmail } from './email-auth'
 import { createSession, hasVerifiedOwner, issueOwnerSession, revokeHumanSessions } from './identity'
-import type { BrowserContext } from './trusted-browsers'
+import { clearOwnerTrust, type BrowserContext } from './trusted-browsers'
 import { finishRegistration, passkeysAvailable, storePasskey } from './passkeys'
 
 function requireLegacyAccount(ctx: AppContext, actor: Actor): { password_hash: string } {
@@ -39,11 +39,14 @@ export function finishAccountMigration(ctx: AppContext, actor: Actor, sessionId:
   return mutate(ctx, actor, (m) => {
     const proof = accountMigrationEmail(ctx, actor, sessionId, emailToken)
     if (actor.isOwner && registration?.actorId !== actor.id) throw new AliceError('FORBIDDEN', 'The Owner must create a passkey before migrating.')
-    if (m.db.prepare('SELECT 1 FROM human_credentials WHERE email_key = ?').get(proof.emailKey)) {
+    if (m.db.prepare('SELECT 1 FROM human_credentials WHERE email_key = ? AND actor_id != ?').get(proof.emailKey, actor.id)) {
       throw new AliceError('CONFLICT', 'That email is already linked to another account.')
     }
+    const previous = m.db.prepare('SELECT email_key FROM human_credentials WHERE actor_id = ?').get(actor.id) as { email_key: string | null } | undefined
     m.db.prepare(`UPDATE human_credentials SET email = ?, email_key = ?, email_verified_at = ?, password_hash = '', updated_at = ?
       WHERE actor_id = ?`).run(proof.email, proof.emailKey, m.now, m.now, actor.id)
+    // อีเมลของ Owner เปลี่ยน: ล้าง trusted browser ทั้งหมดก่อนออก trust ใหม่ให้ browser นี้
+    if (actor.isOwner && previous?.email_key !== proof.emailKey) clearOwnerTrust(m, actor.id, 'email_changed')
     if (registration) storePasskey(m, actor.id, 'Primary passkey', registration)
     consumeEmailProof(ctx, proof.proofId)
     revokeHumanSessions(m, actor.id, 'account_migrated')
