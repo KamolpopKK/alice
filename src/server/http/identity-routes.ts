@@ -13,6 +13,7 @@ import {
   loginInput,
   startEmailAuthInput,
   verifyEmailAuthInput,
+  logoutInput,
   passkeyNameInput,
   passkeyResponseInput,
   bootstrapTokenInput,
@@ -22,10 +23,10 @@ import {
 } from '../../shared/contracts'
 import type { AppContext } from '../context'
 import { getPublicActor, listActors } from '../domain/actors'
+import { mutate } from '../domain/activity'
 import { revokeCurrentClientSession } from '../domain/client-sessions'
 import { EMAIL_AUTH_COOKIE, EMAIL_AUTH_TTL_SECONDS, consumeEmailProof, emailAuthAvailable, startEmailAuth, verifiedEmail, verifyEmailAuth } from '../domain/email-auth'
 import { decideAccessRequest, finishAccessRequest, getOwnRequest, listAccessRequests, submitAccessRequest } from '../domain/access-requests'
-import { mutate } from '../domain/activity'
 import { accountMigrationEmail, finishAccountMigration, startAccountMigration } from '../domain/account-migration'
 import { finishOwnerRecovery, proveOwnerRecoveryEmail, startOwnerRecoveryEmail } from '../domain/owner-recovery'
 import { AliceError } from '../../shared/errors'
@@ -43,6 +44,7 @@ import {
   createAgent,
   createInvite,
   createSession,
+  issueOwnerSession,
   deactivateAgent,
   isBootstrapped,
   issueAgentToken,
@@ -56,12 +58,15 @@ import {
   requireOpenAdmission,
   revokeAgentToken,
   revokeInvite,
+  findVerifiedHuman,
   revokeMemberAccess,
   revokeSession,
   resolveSession,
   rotateAgentToken,
 } from '../domain/identity'
-import { authRateLimit, requireAuth, SESSION_COOKIE, setSessionCookie } from './auth'
+import { authRateLimit, browserContext, requireAuth, SESSION_COOKIE, setSessionCookie } from './auth'
+import { TRUST_COOKIE, findTrust, forgetBrowser, listTrust, removeTrust, touchTrust } from '../domain/trusted-browsers'
+import { OWNER_STEP_COOKIE, OWNER_STEP_TTL_SECONDS, consumeOwnerStep, maskEmail, ownerStep, startOwnerStep, stepExpired } from '../domain/owner-step'
 import { parse } from './validate'
 
 const idParam = z.object({ id: z.string().min(1).max(64) })
@@ -168,7 +173,7 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
     const proof = accountMigrationEmail(ctx, actor, sessionId, emailToken)
     const registration = await finishRegistration(ctx, req.cookies[PASSKEY_COOKIE], credential as unknown as RegistrationResponseJSON, 'migrate', proof.proofId)
     if (!resolveSession(ctx, req.cookies[SESSION_COOKIE] ?? '')) throw new AliceError('UNAUTHENTICATED', 'Sign in again to migrate your account.')
-    const result = finishAccountMigration(ctx, actor, sessionId, emailToken, registration)
+    const result = finishAccountMigration(ctx, actor, sessionId, emailToken, registration, browserContext(req))
     reply.clearCookie(EMAIL_AUTH_COOKIE, { path: '/' })
     reply.clearCookie(PASSKEY_COOKIE, { path: '/' })
     setSessionCookie(ctx, reply, result.session)
@@ -201,15 +206,55 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
   app.post('/auth/passkey/sign-in/verify', { config: authRateLimit(ctx) }, async (req, reply) => {
     const { credential } = parse(passkeyResponseInput, req.body)
     const proof = await finishAuthentication(ctx, req.cookies[PASSKEY_COOKIE], credential as unknown as AuthenticationResponseJSON)
-    const { actor, session } = ctx.db.transaction(() => {
+    const browser = browserContext(req)
+    const result = ctx.db.transaction(() => {
       const actor = recordPasskeyUse(ctx, proof)
       requireVerifiedPasskeyAccount(ctx, actor)
-      if (actor.isOwner) throw new AliceError('FORBIDDEN', 'Owner sign-in requires email verification as well.')
-      return { actor: getPublicActor(ctx.db, actor.id), session: createSession(ctx, actor.id, 'passkey') }
+      if (actor.isOwner) {
+        // Owner ใช้ passkey อย่างเดียวได้เฉพาะ browser ที่เคยผ่านอีเมล + passkey แล้ว ที่อื่นต่อด้วยขั้นอีเมล
+        const trust = findTrust(ctx.db, ctx.workspaceId, actor.id, browser.trustToken)
+        if (!trust || !browser.trustToken) {
+          const email = ctx.db.prepare('SELECT email FROM human_credentials WHERE actor_id = ?').get(actor.id) as { email: string }
+          return { kind: 'step' as const, step: startOwnerStep(ctx, actor.id), email: maskEmail(email.email) }
+        }
+        touchTrust(ctx.db, trust.id, new Date().toISOString())
+        return { kind: 'session' as const, actor: getPublicActor(ctx.db, actor.id), session: { ...createSession(ctx, actor.id, 'passkey', trust.id), trustToken: browser.trustToken } }
+      }
+      return { kind: 'session' as const, actor: getPublicActor(ctx.db, actor.id), session: createSession(ctx, actor.id, 'passkey') }
     })()
     reply.clearCookie(PASSKEY_COOKIE, { path: '/' })
+    if (result.kind === 'step') {
+      reply.setCookie(OWNER_STEP_COOKIE, result.step, { path: '/', httpOnly: true, sameSite: 'strict', secure: ctx.config.cookieSecure, maxAge: OWNER_STEP_TTL_SECONDS })
+      return { next: 'owner-email' as const, email: result.email }
+    }
+    setSessionCookie(ctx, reply, result.session)
+    return { actor: result.actor, csrfToken: result.session.csrfToken }
+  })
+  app.post('/auth/owner/step/email/start', { config: authRateLimit(ctx) }, async (req, reply) => {
+    const step = ownerStep(ctx, req.cookies[OWNER_STEP_COOKIE])
+    const owner = ctx.db.prepare('SELECT email FROM human_credentials WHERE actor_id = ? AND email_verified_at IS NOT NULL').get(step.actorId) as { email: string } | undefined
+    if (!owner) throw stepExpired()
+    const token = await startEmailAuth(ctx, owner.email, 'sign-in', req.ip, step.stepId)
+    setEmailAuthCookie(ctx, reply, token)
+    return reply.status(202).send({ sent: true })
+  })
+  app.post('/auth/owner/step/email/verify', { config: authRateLimit(ctx) }, async (req, reply) => {
+    const { code } = parse(verifyEmailAuthInput, req.body)
+    const step = ownerStep(ctx, req.cookies[OWNER_STEP_COOKIE])
+    verifyEmailAuth(ctx, req.cookies[EMAIL_AUTH_COOKIE], code)
+    const proof = verifiedEmail(ctx, req.cookies[EMAIL_AUTH_COOKIE], 'sign-in', step.stepId)
+    const browser = browserContext(req)
+    const { value: session } = mutate(ctx, null, (m) => {
+      const actor = findVerifiedHuman(ctx, proof.emailKey)
+      if (!actor?.isOwner || actor.id !== step.actorId) throw stepExpired()
+      consumeOwnerStep(ctx, step.stepId)
+      consumeEmailProof(ctx, proof.proofId)
+      return issueOwnerSession(ctx, m, actor.id, browser)
+    })
+    reply.clearCookie(OWNER_STEP_COOKIE, { path: '/' })
+    reply.clearCookie(EMAIL_AUTH_COOKIE, { path: '/' })
     setSessionCookie(ctx, reply, session)
-    return { actor, csrfToken: session.csrfToken }
+    return { actor: getPublicActor(ctx.db, step.actorId), csrfToken: session.csrfToken }
   })
   app.post('/auth/passkey/owner/options', { config: authRateLimit(ctx) }, async (req, reply) => {
     const { proof, actor } = verifiedOwnerEmail(ctx, req.cookies[EMAIL_AUTH_COOKIE], 'sign-in')
@@ -221,12 +266,13 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
     const { credential } = parse(passkeyResponseInput, req.body)
     const { proof, actor } = verifiedOwnerEmail(ctx, req.cookies[EMAIL_AUTH_COOKIE], 'sign-in')
     const assertion = await finishAuthentication(ctx, req.cookies[PASSKEY_COOKIE], credential as unknown as AuthenticationResponseJSON, 'owner', proof.proofId)
-    const session = ctx.db.transaction(() => {
+    const browser = browserContext(req)
+    const { value: session } = mutate(ctx, null, (m) => {
       const verified = recordPasskeyUse(ctx, assertion)
       if (!verified.isOwner || verified.id !== actor.id) throw new AliceError('FORBIDDEN', 'Use a passkey for the verified Owner account.')
       consumeEmailProof(ctx, proof.proofId)
-      return createSession(ctx, actor.id, 'email-passkey')
-    })()
+      return issueOwnerSession(ctx, m, actor.id, browser)
+    })
     reply.clearCookie(EMAIL_AUTH_COOKIE, { path: '/' })
     reply.clearCookie(PASSKEY_COOKIE, { path: '/' })
     setSessionCookie(ctx, reply, session)
@@ -250,6 +296,19 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
     })
     reply.clearCookie(PASSKEY_COOKIE, { path: '/' })
     return { passkey: result.value }
+  })
+  app.get('/auth/trusted-browsers', async (req) => ({ items: listTrust(ctx, requireAuth(req), req.cookies[TRUST_COOKIE]) }))
+  app.delete('/auth/trusted-browsers/:id', async (req, reply) => {
+    const { id } = parse(idParam, req.params)
+    const actor = requireAuth(req)
+    const current = actor.isOwner ? findTrust(ctx.db, ctx.workspaceId, actor.id, req.cookies[TRUST_COOKIE]) : undefined
+    removeTrust(ctx, actor, id)
+    // ลบ browser ที่ใช้อยู่ = ออกจากระบบและเลิกจำ browser นี้
+    if (current?.id === id) {
+      reply.clearCookie(TRUST_COOKIE, { path: '/' })
+      reply.clearCookie(SESSION_COOKIE, { path: '/' })
+    }
+    return reply.status(204).send()
   })
   app.get('/auth/passkeys', async (req) => ({ items: listPasskeys(ctx, requireBrowserSession(req).actor) }))
   app.delete('/auth/passkeys/:id', async (req, reply) => {
@@ -280,7 +339,7 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
     const emailToken = req.cookies[EMAIL_AUTH_COOKIE]
     const proof = verifiedEmail(ctx, emailToken, 'bootstrap')
     const registration = await finishRegistration(ctx, req.cookies[PASSKEY_COOKIE], input.credential as unknown as RegistrationResponseJSON, 'bootstrap', proof.proofId)
-    const { actor, session } = finishVerifiedBootstrap(ctx, input, emailToken, registration)
+    const { actor, session } = finishVerifiedBootstrap(ctx, input, emailToken, registration, browserContext(req))
     reply.clearCookie(EMAIL_AUTH_COOKIE, { path: '/' })
     reply.clearCookie(PASSKEY_COOKIE, { path: '/' })
     setSessionCookie(ctx, reply, session)
@@ -293,6 +352,11 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
   })
 
   app.post('/auth/logout', async (req, reply) => {
+    const forget = parse(logoutInput, req.body)?.forgetBrowser === true
+    if (forget) {
+      if (req.auth?.via === 'session' && req.auth.actor.isOwner) forgetBrowser(ctx, req.auth.actor, req.cookies[TRUST_COOKIE])
+      reply.clearCookie(TRUST_COOKIE, { path: '/' })
+    }
     if (req.auth?.sessionId) revokeSession(ctx, req.auth.sessionId)
     if (req.auth?.clientSessionId) revokeCurrentClientSession(ctx, req.auth.actor, req.auth.clientSessionId)
     reply.clearCookie(SESSION_COOKIE, { path: '/' })

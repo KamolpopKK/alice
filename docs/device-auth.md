@@ -6,7 +6,8 @@ client receives its own session.
 
 The browser uses the selected server's account and membership. Complete any invitation or
 membership approval before approving the device. Members can sign in with an emailed code or a
-registered passkey. Owners who have migrated to the new sign-in methods use both.
+registered passkey. Owners who have migrated to the new sign-in methods use both on a new browser
+and a passkey alone on a trusted browser (see [operations.md](operations.md#owner-sign-in-and-trusted-browsers)).
 
 ## Flow
 
@@ -20,7 +21,9 @@ registered passkey. Owners who have migrated to the new sign-in methods use both
 3. In the browser you sign in normally if you are not already signed in. You then see the requesting
    application, its version, the device name and the code, and choose **Approve** or **Deny**. Only a
    signed-in human using the web session can approve. An Agent token or another Desktop/CLI session cannot.
-   An Owner who uses email and passkeys verifies a fresh email code and passkey for each new device.
+   An Owner who uses email and passkeys verifies a fresh email code and passkey for each new device
+   (**Verify Owner email**, then **Approve with passkey**), even on a trusted browser: trust only
+   skips the email step for web sign-in.
    Refreshing an existing device session keeps the original approval.
 4. The client polls `POST /client/v1/device/token` with `{ deviceCode }`:
 

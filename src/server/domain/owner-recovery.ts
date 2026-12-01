@@ -6,6 +6,7 @@ import type { AppContext } from '../context'
 import { mutate } from './activity'
 import { consumeEmailProof, emailAuthAvailable, startEmailAuth, verifiedEmail, verifiedEmailKey } from './email-auth'
 import { revokeHumanSessions } from './identity'
+import { clearOwnerTrust } from './trusted-browsers'
 import { finishRegistration, passkeysAvailable, storePasskey } from './passkeys'
 
 const RECOVERY_FILE = 'owner-recovery-token'
@@ -77,6 +78,8 @@ export function finishOwnerRecovery(ctx: AppContext, token: string, emailToken: 
     m.db.prepare('UPDATE human_passkeys SET revoked_at = ? WHERE actor_id = ? AND revoked_at IS NULL').run(m.now, recovery.actor_id)
     storePasskey(m, recovery.actor_id, 'Recovered passkey', registration)
     revokeHumanSessions(m, recovery.actor_id, 'owner_recovered')
+    // กู้คืนสำเร็จ = เปลี่ยนผู้ควบคุมบัญชี: ทุก browser ที่เคย trusted ต้องผ่านอีเมล + passkey ใหม่
+    clearOwnerTrust(m, recovery.actor_id, 'owner_recovered')
     consumeEmailProof(ctx, proof.proofId)
     m.db.prepare('UPDATE owner_recovery SET used_at = ? WHERE workspace_id = ?').run(m.now, m.workspaceId)
     m.record({ verb: 'owner.recovered', resource: { type: 'actor', id: recovery.actor_id } }, recovery.actor_id)

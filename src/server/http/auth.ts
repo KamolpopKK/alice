@@ -6,6 +6,7 @@ import type { AppContext } from '../context'
 import type { Actor } from '../domain/actors'
 import { isClientApi } from './client-api'
 import { authenticateAgentToken, resolveSession, type IssuedSession } from '../domain/identity'
+import { TRUST_COOKIE, TRUST_MAX_AGE_SECONDS, type BrowserContext } from '../domain/trusted-browsers'
 
 export const SESSION_COOKIE = 'alice_session'
 export const CSRF_HEADER = 'x-csrf-token'
@@ -107,6 +108,18 @@ export function setSessionCookie(ctx: AppContext, reply: { setCookie: (name: str
     path: '/',
     expires: new Date(session.expiresAt),
   })
+  if (session.trustToken) setTrustCookie(ctx, reply, session.trustToken)
+}
+
+/** Trusted-browser cookie of an Owner; re-set on every use so its 400-day lifetime restarts. */
+export function setTrustCookie(ctx: AppContext, reply: { setCookie: (name: string, value: string, opts: object) => unknown }, token: string): void {
+  reply.setCookie(TRUST_COOKIE, token, { httpOnly: true, sameSite: 'lax', secure: ctx.config.cookieSecure, path: '/', maxAge: TRUST_MAX_AGE_SECONDS })
+}
+
+/** The browser facts a sign-in needs: its trust cookie and a User-Agent for the label. */
+export function browserContext(req: FastifyRequest): BrowserContext {
+  const ua = req.headers['user-agent']
+  return { trustToken: req.cookies[TRUST_COOKIE], userAgent: typeof ua === 'string' ? ua.slice(0, 512) : undefined }
 }
 
 export function authRateLimit(ctx: AppContext) {

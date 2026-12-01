@@ -826,6 +826,27 @@ export const MIGRATIONS: Migration[] = [
       ) STRICT;
     `,
   },
+  {
+    version: 29,
+    name: 'owner_trusted_browsers',
+    sql: `
+      -- browser ที่ Owner ผ่านอีเมล + passkey แล้ว: ครั้งต่อไปใช้ passkey อย่างเดียวได้จนกว่าจะถอน
+      CREATE TABLE owner_trusted_browsers (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        actor_id TEXT NOT NULL REFERENCES actors(id),
+        token_hash TEXT NOT NULL UNIQUE,
+        label TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        last_used_at TEXT NOT NULL,
+        revoked_at TEXT,
+        revoke_reason TEXT CHECK(revoke_reason IN ('forgotten', 'revoked', 'owner_recovered', 'email_changed'))
+      ) STRICT;
+      CREATE INDEX owner_trusted_browsers_actor ON owner_trusted_browsers(actor_id, revoked_at);
+      ALTER TABLE sessions ADD COLUMN trusted_browser_id TEXT REFERENCES owner_trusted_browsers(id);
+      CREATE INDEX sessions_trusted_browser ON sessions(trusted_browser_id);
+    `,
+  },
 ]
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version

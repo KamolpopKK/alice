@@ -4,7 +4,9 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { client } from '../api'
 import { useAuth } from '../auth'
-import { ErrorMessage, PasswordInput, TextInput } from '../components/ui'
+import { PasswordInput, TextInput } from '../components/ui'
+import { AuthAlternatives, AuthError, AuthStatus } from '../auth-ui/AuthStep'
+import { AuthInputError, PasskeysUnsupportedError } from '../auth-ui/authErrors'
 import { AuthShell } from '../brand'
 import { safeReturnPath } from '../navigation'
 import type { EmailAuthPurpose } from '../../shared/contracts'
@@ -30,10 +32,11 @@ function useSubmit<T>(fn: () => Promise<T>, onDone: (value: T) => void | Promise
   return { submit, error, busy }
 }
 
-export function EmailVerificationForm({ purpose, bootstrapToken, sendCode, addressless, onVerified }: {
+export function EmailVerificationForm({ purpose, bootstrapToken, sendCode, verifyCode, addressless, onVerified }: {
   purpose: EmailAuthPurpose
   bootstrapToken?: string
   sendCode?: (email: string) => Promise<unknown>
+  verifyCode?: (code: string) => Promise<unknown>
   addressless?: boolean
   onVerified: () => void | Promise<void>
 }) {
@@ -48,39 +51,44 @@ export function EmailVerificationForm({ purpose, bootstrapToken, sendCode, addre
     },
   )
   const verify = useSubmit(
-    () => client.auth.verifyEmail(code),
+    () => verifyCode ? verifyCode(code) : client.auth.verifyEmail(code),
     async () => {
       setStep('verified')
       await onVerified()
     },
   )
+  const fieldErrorId = useId()
   if (step === 'verified') return (
     <div className="stack">
-      <p role="status">Email verified.</p>
-      <ErrorMessage error={verify.error} />
+      <AuthStatus>Email verified.</AuthStatus>
+      <AuthError error={verify.error} />
       {verify.error != null && <button type="button" onClick={() => setStep('email')}>Start over</button>}
     </div>
   )
   if (step === 'email') {
     return (
       <form onSubmit={send.submit} className="stack">
-        {!addressless && <TextInput label="Email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />}
-        <ErrorMessage error={send.error} />
+        {!addressless && <TextInput label="Email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required
+          aria-invalid={send.error != null || undefined} aria-describedby={send.error != null ? fieldErrorId : undefined} />}
+        {!addressless && <AuthError error={send.error} context="email" id={fieldErrorId} />}
         <button className="primary" type="submit" disabled={send.busy}>{send.busy ? 'Sending…' : 'Send code'}</button>
+        {addressless && <AuthError error={send.error} context="email" />}
+        <AuthStatus>{send.busy ? 'Sending the code…' : ''}</AuthStatus>
       </form>
     )
   }
   return (
     <div className="stack">
-      <p role="status">Check your email for an 8-digit code.</p>
+      <AuthStatus>{verify.busy ? 'Checking the code…' : send.busy ? 'Sending a new code…' : 'Check your email for an 8-digit code.'}</AuthStatus>
       <form onSubmit={verify.submit} className="stack">
-        <TextInput label="Verification code" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} pattern="[0-9]{8}" maxLength={8} required autoFocus />
-        <ErrorMessage error={verify.error} />
+        <TextInput label="Verification code" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} pattern="[0-9]{8}" maxLength={8} required autoFocus
+          aria-invalid={verify.error != null || undefined} aria-describedby={verify.error != null ? fieldErrorId : undefined} />
+        <AuthError error={verify.error} context="code" id={fieldErrorId} />
         <button className="primary" type="submit" disabled={verify.busy || send.busy}>{verify.busy ? 'Verifying…' : 'Verify email'}</button>
       </form>
       <form onSubmit={send.submit} className="stack">
-        <ErrorMessage error={send.error} />
         <button type="submit" disabled={send.busy || verify.busy}>{send.busy ? 'Sending…' : 'Send a new code'}</button>
+        <AuthError error={send.error} context="email" />
         {!addressless && <button type="button" disabled={send.busy || verify.busy} onClick={() => setStep('email')}>Change email</button>}
       </form>
     </div>
@@ -93,8 +101,10 @@ export function LoginPage() {
   const location = useLocation()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
-  const [verifyEmail, setVerifyEmail] = useState(false)
+  const [mode, setMode] = useState<'passkey' | 'email' | 'password' | null>(null)
   const [ownerPasskey, setOwnerPasskey] = useState(false)
+  // Owner บน browser ที่ยังไม่ trusted: ผ่าน passkey แล้วต่อด้วยรหัสอีเมลในการ์ดเดียวกัน
+  const [ownerStep, setOwnerStep] = useState<{ email: string } | null>(null)
   const signedIn = async () => {
     await refresh()
     navigate(safeReturnPath(location.state), { replace: true })
@@ -105,32 +115,66 @@ export function LoginPage() {
   )
   const passkey = useSubmit(async () => {
     const { browserSupportsWebAuthn, startAuthentication } = await import('@simplewebauthn/browser')
-    if (!browserSupportsWebAuthn()) throw new Error('Passkeys are unavailable in this browser. Try email sign-in.')
+    if (!browserSupportsWebAuthn()) throw new PasskeysUnsupportedError()
     const optionsJSON = await (ownerPasskey ? client.auth.ownerPasskeyOptions() : client.auth.passkeySignInOptions())
     const credential = await startAuthentication({ optionsJSON })
     return ownerPasskey ? client.auth.verifyOwnerPasskey(credential) : client.auth.verifyPasskeySignIn(credential)
-  }, signedIn)
+  }, async (result) => {
+    if ('next' in result) setOwnerStep({ email: result.email })
+    else await signedIn()
+  })
+
+  if (ownerStep) return (
+    <AuthCard title="Confirm your email" step="Step 2 of 2" intro={`We'll send a code to ${ownerStep.email} to confirm this browser. Next time, your passkey alone is enough here.`}>
+      <EmailVerificationForm
+        purpose="sign-in"
+        addressless
+        sendCode={() => client.auth.ownerStepStart()}
+        verifyCode={(code) => client.auth.ownerStepVerify(code)}
+        onVerified={signedIn}
+      />
+      <AuthAlternatives>
+        <button type="button" onClick={() => setOwnerStep(null)}>Back to passkey sign-in</button>
+      </AuthAlternatives>
+    </AuthCard>
+  )
+
+  const current = mode ?? (passkeys ? 'passkey' : emailAuth && !legacyPassword ? 'email' : legacyPassword ? 'password' : 'email')
+  const passkeyForm = <form onSubmit={passkey.submit} className="stack">
+    <button className="primary" type="submit" disabled={passkey.busy}>
+      {passkey.busy ? 'Waiting for passkey…' : ownerPasskey ? 'Continue with your Owner passkey' : 'Sign in with a passkey'}
+    </button>
+    <AuthError error={passkey.error} context="passkey" />
+    <AuthStatus>{passkey.busy ? 'Waiting for your passkey…' : ''}</AuthStatus>
+  </form>
+  const switchTo = (next: 'passkey' | 'email' | 'password') => {
+    setOwnerPasskey(false)
+    setMode(next)
+  }
   return (
     <AuthCard title="Sign in" voice="login">
-      {emailAuth && (verifyEmail || !legacyPassword) ? <EmailVerificationForm purpose="sign-in" onVerified={async () => {
-        const result = await client.auth.emailSession()
-        if ('passkeyRequired' in result) setOwnerPasskey(true)
-        else await signedIn()
-      }} /> : legacyPassword ? <form onSubmit={submit} className="stack">
+      {current === 'passkey' && passkeys ? passkeyForm : current === 'password' && legacyPassword ? <form onSubmit={submit} className="stack">
         <TextInput label="Username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required autoFocus />
         <PasswordInput label="Password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-        <ErrorMessage error={error} />
+        <AuthError error={error} />
         <button className="primary" type="submit" disabled={busy}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
-      </form> : <p role="status">Email verification is unavailable.</p>}
-      {emailAuth && legacyPassword && <button type="button" onClick={() => { setOwnerPasskey(false); setVerifyEmail(!verifyEmail) }}>{verifyEmail ? 'Sign in with username' : 'Sign in with email'}</button>}
-      {passkeys && <form onSubmit={passkey.submit} className="stack">
-        <ErrorMessage error={passkey.error} />
-        <button type="submit" disabled={passkey.busy}>{passkey.busy ? 'Waiting for passkey…' : ownerPasskey ? 'Continue with your Owner passkey' : 'Sign in with a passkey'}</button>
-      </form>}
-      {admissionOpen && <Link to="/join" state={location.state}>Request access</Link>}
-      {passkeys && <Link to="/owner-recovery">Recover Owner access</Link>}
+      </form> : emailAuth ? <>
+        <EmailVerificationForm purpose="sign-in" onVerified={async () => {
+          const result = await client.auth.emailSession()
+          if ('passkeyRequired' in result) setOwnerPasskey(true)
+          else await signedIn()
+        }} />
+        {ownerPasskey && passkeys && passkeyForm}
+      </> : <p role="status">Email verification is unavailable.</p>}
+      <AuthAlternatives>
+        {!ownerPasskey && passkeys && current !== 'passkey' && <button type="button" onClick={() => switchTo('passkey')}>Sign in with a passkey instead</button>}
+        {!ownerPasskey && emailAuth && current !== 'email' && <button type="button" onClick={() => switchTo('email')}>Use an email code instead</button>}
+        {!ownerPasskey && legacyPassword && current !== 'password' && <button type="button" onClick={() => switchTo('password')}>Sign in with username</button>}
+        {admissionOpen && <Link to="/join" state={location.state}>Request access</Link>}
+        {passkeys && <Link to="/owner-recovery">Recover Owner access</Link>}
+      </AuthAlternatives>
     </AuthCard>
   )
 }
@@ -168,7 +212,7 @@ export function JoinPage() {
         <p role="status">Checking your request…</p>
       ) : status.error ? (
         <div className="stack">
-          <ErrorMessage error={status.error} />
+          <AuthError error={status.error} />
           <button type="button" onClick={() => setVerified(false)}>Verify email again</button>
         </div>
       ) : state === 'pending' ? (
@@ -181,17 +225,19 @@ export function JoinPage() {
       ) : state === 'approved' ? (
         <form onSubmit={signIn.submit} className="stack">
           <p role="status">Your request was approved.</p>
-          <ErrorMessage error={signIn.error} />
+          <AuthError error={signIn.error} />
           <button className="primary" type="submit" disabled={signIn.busy}>Enter Alice</button>
         </form>
       ) : (
         <form onSubmit={request.submit} className="stack">
           <TextInput label="Display name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} maxLength={80} required autoFocus />
-          <ErrorMessage error={request.error} />
+          <AuthError error={request.error} />
           <button className="primary" type="submit" disabled={request.busy}>Send request</button>
         </form>
       )}
-      <Link to="/login" state={location.state}>Back to sign in</Link>
+      <AuthAlternatives>
+        <Link to="/login" state={location.state}>Back to sign in</Link>
+      </AuthAlternatives>
     </AuthCard>
   )
 }
@@ -240,33 +286,48 @@ export function OwnerRecoveryPage() {
   const [verified, setVerified] = useState(false)
   const [recovered, setRecovered] = useState(false)
   const recover = useSubmit(async () => {
-    const { startRegistration } = await import('@simplewebauthn/browser')
+    const { startRegistration, browserSupportsWebAuthn } = await import('@simplewebauthn/browser')
+    if (!browserSupportsWebAuthn()) throw new PasskeysUnsupportedError()
     const optionsJSON = await client.auth.recoveryPasskeyOptions(token)
     return client.auth.recoverOwner(token, await startRegistration({ optionsJSON }))
   }, () => {
     setToken('')
     setRecovered(true)
   })
+  if (recovered) return (
+    <AuthCard title="Owner access recovered">
+      <AuthStatus>Your new passkey is ready. Every browser was signed out, so sign in with the new passkey and confirm your email once more.</AuthStatus>
+      <Link className="auth-primary-link" to="/login">Go to sign in</Link>
+    </AuthCard>
+  )
   return (
-    <AuthCard title="Recover Owner access" voice="setup">
-      {recovered ? <p role="status">Passkey replaced. Sign in with your email and the new passkey.</p>
-        : !emailAuth ? <p role="status">Email verification is unavailable. Contact the server operator.</p>
+    <AuthCard
+      title="Recover Owner access"
+      step={emailAuth ? `Step ${verified ? 2 : 1} of 2` : undefined}
+      intro={verified ? 'Create a new passkey for the Owner account. It replaces the Owner’s old passkeys.' : undefined}
+    >
+      {!emailAuth ? <p role="status">Email verification is unavailable. Contact the server operator.</p>
         : verified ? <form className="stack" onSubmit={recover.submit}>
-          <ErrorMessage error={recover.error} />
-          <button className="primary" type="submit" disabled={recover.busy}>Replace Owner passkey</button>
-          <button type="button" onClick={() => setVerified(false)} disabled={recover.busy}>Start over</button>
+          <button className="primary" type="submit" disabled={recover.busy}>{recover.busy ? 'Waiting for passkey…' : 'Replace Owner passkey'}</button>
+          <AuthError error={recover.error} context="passkey-create" />
         </form> : <>
+          <p className="muted">
+            On the server, run <code>alice-server owner-recovery</code> to get a one-time recovery token. It lasts 30 minutes.
+            The code then goes to the Owner’s existing email address.
+          </p>
           <PasswordInput label="Owner recovery token" value={token} onChange={(event) => setToken(event.target.value)} autoComplete="off" />
-          <p>The verification code goes to the Owner’s existing email address.</p>
           <EmailVerificationForm addressless purpose="recovery" sendCode={() => {
-            if (!token.trim()) throw new Error('Enter the recovery token from the server.')
+            if (!token.trim()) throw new AuthInputError('Enter the recovery token from the server first.')
             return client.auth.startOwnerRecovery(token.trim())
           }} onVerified={() => {
             setToken(token.trim())
             setVerified(true)
           }} />
         </>}
-      <Link to="/login">Back to sign in</Link>
+      <AuthAlternatives>
+        {verified && <button type="button" onClick={() => setVerified(false)} disabled={recover.busy}>Start over</button>}
+        <Link to="/login">Back to sign in</Link>
+      </AuthAlternatives>
     </AuthCard>
   )
 }
@@ -281,22 +342,28 @@ export function MigrateAccountPage() {
     navigate('/settings/general', { replace: true })
   }
   const ownerMigration = useSubmit(async () => {
-    const { startRegistration } = await import('@simplewebauthn/browser')
+    const { startRegistration, browserSupportsWebAuthn } = await import('@simplewebauthn/browser')
+    if (!browserSupportsWebAuthn()) throw new PasskeysUnsupportedError()
     const optionsJSON = await client.auth.migrationPasskeyOptions()
     return client.auth.finishOwnerMigration(await startRegistration({ optionsJSON }))
   }, onComplete)
+  const available = emailAuth && !actor?.emailVerified
   return (
-    <AuthCard title="Update sign-in method" voice="setup" intro="Keep your Alice account and switch to verified email and passkeys.">
-      {!emailAuth || actor?.emailVerified ? <p role="status">Account migration is unavailable.</p> : ownerEmailVerified ? (
+    <AuthCard
+      title="Update sign-in method"
+      voice="setup"
+      step={available && actor?.isOwner ? `Step ${ownerEmailVerified ? 2 : 1} of 2` : undefined}
+      intro={ownerEmailVerified ? 'Create the Owner passkey to finish. Your tasks, documents and history stay as they are.' : 'Keep your Alice account and switch to verified email and passkeys.'}
+    >
+      {!available ? <p role="status">Account migration is unavailable.</p> : ownerEmailVerified ? (
         <form className="stack" onSubmit={ownerMigration.submit}>
-          <ErrorMessage error={ownerMigration.error} />
-          <button className="primary" type="submit" disabled={ownerMigration.busy}>Create Owner passkey</button>
-          <button type="button" onClick={() => setOwnerEmailVerified(false)} disabled={ownerMigration.busy}>Verify email again</button>
+          <button className="primary" type="submit" disabled={ownerMigration.busy}>{ownerMigration.busy ? 'Waiting for passkey…' : 'Create Owner passkey'}</button>
+          <AuthError error={ownerMigration.error} context="passkey-create" />
         </form>
       ) : <>
         <PasswordInput label="Current password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" />
         <EmailVerificationForm purpose="migrate" sendCode={(email) => {
-          if (!password) throw new Error('Enter your current Alice password first.')
+          if (!password) throw new AuthInputError('Enter your current Alice password first.')
           return client.auth.startMigration(email, password)
         }} onVerified={async () => {
           setPassword('')
@@ -307,7 +374,10 @@ export function MigrateAccountPage() {
           }
         }} />
       </>}
-      <Link to="/settings/general">Back to settings</Link>
+      <AuthAlternatives>
+        {ownerEmailVerified && <button type="button" onClick={() => setOwnerEmailVerified(false)} disabled={ownerMigration.busy}>Verify email again</button>}
+        <Link to="/settings/general">Back to settings</Link>
+      </AuthAlternatives>
     </AuthCard>
   )
 }
@@ -320,7 +390,7 @@ function VerifiedSetupPage() {
   const [emailVerified, setEmailVerified] = useState(false)
   const setup = useSubmit(async () => {
     const { startRegistration, browserSupportsWebAuthn } = await import('@simplewebauthn/browser')
-    if (!browserSupportsWebAuthn()) throw new Error('Open Alice in a browser that supports passkeys.')
+    if (!browserSupportsWebAuthn()) throw new PasskeysUnsupportedError()
     const optionsJSON = await client.auth.bootstrapPasskeyOptions(bootstrapToken)
     return client.auth.bootstrapVerified(bootstrapToken, displayName, await startRegistration({ optionsJSON }))
   }, async () => {
@@ -329,15 +399,22 @@ function VerifiedSetupPage() {
     navigate('/')
   })
   return (
-    <AuthCard title="Set up Alice" voice="setup" intro="Verify the Owner’s email and create a passkey.">
+    <AuthCard
+      title="Set up Alice"
+      voice="setup"
+      step={emailAuth ? `Step ${emailVerified ? 2 : 1} of 2` : undefined}
+      intro={emailVerified ? 'Choose your name and create the Owner passkey.' : 'Verify the Owner’s email first. The Owner invites people and manages agents.'}
+    >
       {emailAuth ? <>
-        <PasswordInput label="Bootstrap token" value={bootstrapToken} onChange={(event) => setToken(event.target.value)} autoComplete="off" required disabled={emailVerified} />
+        {!emailVerified && <PasswordInput label="Bootstrap token" hint="From ALICE_BOOTSTRAP_TOKEN, or the bootstrap-token file in the server’s data directory." value={bootstrapToken} onChange={(event) => setToken(event.target.value)} autoComplete="off" required />}
         {emailVerified ? <form onSubmit={setup.submit} className="stack">
           <TextInput label="Display name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} maxLength={80} required autoFocus />
-          <ErrorMessage error={setup.error} />
-          <button className="primary" type="submit" disabled={setup.busy}>Create Owner passkey</button>
-          <button type="button" onClick={() => setEmailVerified(false)} disabled={setup.busy}>Verify email again</button>
+          <button className="primary" type="submit" disabled={setup.busy}>{setup.busy ? 'Waiting for passkey…' : 'Create Owner passkey'}</button>
+          <AuthError error={setup.error} context="passkey-create" />
         </form> : <EmailVerificationForm purpose="bootstrap" bootstrapToken={bootstrapToken} onVerified={() => setEmailVerified(true)} />}
+        {emailVerified && <AuthAlternatives>
+          <button type="button" onClick={() => setEmailVerified(false)} disabled={setup.busy}>Verify email again</button>
+        </AuthAlternatives>}
       </> : <p role="status">Configure email delivery on the server before creating the Owner account.</p>}
     </AuthCard>
   )
@@ -371,7 +448,7 @@ function LegacySetupPage() {
           autoComplete="off"
         />
         <AccountFields {...{ username, setUsername, displayName, setDisplayName, password, setPassword }} />
-        <ErrorMessage error={error} />
+        <AuthError error={error} />
         <button className="primary" type="submit" disabled={busy}>
           Create owner account
         </button>
@@ -409,10 +486,10 @@ export function InvitePage() {
         {verifiedMembership
           ? <TextInput label="Display name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} required maxLength={80} autoComplete="name" autoFocus />
           : <AccountFields {...{ username, setUsername, displayName, setDisplayName, password, setPassword }} />}
-        <ErrorMessage error={error} />
+        <AuthError error={error} />
         {verifiedMembership && error != null && <button type="button" onClick={() => setVerified(false)}>Verify email again</button>}
         <button className="primary" type="submit" disabled={busy}>
-          Create account
+          {busy ? 'Creating account…' : 'Create account'}
         </button>
       </form>
       )}

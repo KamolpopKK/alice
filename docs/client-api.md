@@ -56,7 +56,8 @@ All routes are below `/client/v1`. Bodies and queries use the shared zod schemas
 
 | Area | Routes |
 |---|---|
-| Auth | `GET /auth/state`, `POST /auth/bootstrap`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` |
+| Auth | `GET /auth/state`, `POST /auth/bootstrap`, `POST /auth/login`, `POST /auth/logout` (`{ forgetBrowser?: boolean }`), `GET /auth/me` |
+| Owner sign-in (web) | `POST /auth/passkey/sign-in/verify` returns `{ actor, csrfToken }`, or `{ next: "owner-email", email }` for an Owner on a browser that is not trusted; then `POST /auth/owner/step/email/start` and `POST /auth/owner/step/email/verify { code }`. Owner only: `GET /auth/trusted-browsers`, `DELETE /auth/trusted-browsers/:id`. See [operations.md](operations.md#owner-sign-in-and-trusted-browsers) |
 | Invites (owner) | `GET/POST /invites`, `POST /invites/:id/revoke`, `POST /invites/check`, `POST /invites/accept` |
 | Actors and agents | `GET /actors`; owner only: `GET/POST /agents`, `POST /agents/:id/tokens`, `POST /agents/:id/deactivate`, `POST /agent-tokens/:id/rotate`, `POST /agent-tokens/:id/revoke` |
 | Projects | `GET/POST /projects`, `GET/PATCH /projects/:id`, `POST /projects/:id/archive`, `POST /projects/:id/restore` |

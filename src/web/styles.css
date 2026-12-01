@@ -1332,3 +1332,41 @@ main[data-offline] button[type='submit'] {
     opacity: 0.85;
   }
 }
+
+/* ---------- auth steps ---------- */
+/* ทางเลือกรอง/ลิงก์แยกจากปุ่มหลักด้วยเส้นคั่นและระยะห่าง ไม่ให้ข้อความติดกัน */
+.auth-surface .auth-alternatives {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--auth-surface-border);
+}
+.auth-surface .auth-alternatives > a {
+  align-self: flex-start;
+  padding: 4px 0;
+}
+.auth-surface .auth-alternatives > button {
+  width: 100%;
+  min-height: 44px;
+  justify-content: center;
+}
+.auth-surface .auth-error {
+  margin: 0;
+}
+.auth-surface .auth-status:empty {
+  margin: 0;
+}
+.auth-surface .auth-step-label {
+  margin: 16px 0 -10px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.auth-surface .auth-primary-link {
+  display: block;
+  margin-top: 12px;
+  font-weight: 600;
+}

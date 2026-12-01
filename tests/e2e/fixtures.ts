@@ -52,7 +52,7 @@ export async function goTo(page: Page, name: string) {
 
 export async function signOut(page: Page) {
   await accountButton(page).click()
-  await page.getByRole('menuitem', { name: 'Sign out' }).click()
+  await page.getByRole('menuitem', { name: 'Sign out', exact: true }).click()
 }
 
 /**
