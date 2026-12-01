@@ -1,6 +1,8 @@
 import { accountButton, signOut } from './fixtures'
 import { test as base, expect } from '@playwright/test'
 import { startApp, type RunningApp } from '../helpers/app'
+import { bootstrapOwner } from '../helpers/client'
+import { startSmtp } from '../helpers/smtp'
 
 // spec นี้ต้องการ server ที่ยังไม่ bootstrap จึงไม่ใช้ fixture owner
 const test = base.extend<Record<never, never>, { app: RunningApp }>({
@@ -65,4 +67,25 @@ test('owner sets up Alice, invites a teammate and creates an agent token', async
   // ลิงก์เชิญใช้ซ้ำไม่ได้
   await guestPage.goto(inviteUrl)
   await expect(guestPage.getByRole('heading', { name: 'Invite unavailable' })).toBeVisible()
+})
+
+test('an invited member confirms their email before creating an account', async ({ page }) => {
+  const smtp = await startSmtp()
+  const server = await startApp({ env: smtp.env })
+  try {
+    const owner = await bootstrapOwner(server)
+    const invite = await owner.post<{ url: string }>('/api/invites', { email: 'member@example.test' })
+    await page.goto(invite.body.url)
+    await page.getByLabel('Email', { exact: true }).fill('member@example.test')
+    await page.getByRole('button', { name: 'Send code' }).click()
+    await expect(page.getByRole('status').filter({ hasText: 'Check your email' })).toBeVisible()
+    await page.getByLabel('Verification code').fill(smtp.lastCode() ?? '')
+    await page.getByRole('button', { name: 'Verify email' }).click()
+    await page.getByLabel('Display name').fill('Verified Member')
+    await page.getByRole('button', { name: 'Create account' }).click()
+    await expect(accountButton(page)).toBeVisible()
+  } finally {
+    await server.stop()
+    await smtp.stop()
+  }
 })

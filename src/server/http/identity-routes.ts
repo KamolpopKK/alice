@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import * as z from 'zod'
 import {
   acceptInviteInput,
+  acceptVerifiedInviteInput,
   bootstrapInput,
   createAgentInput,
   createInviteInput,
@@ -16,6 +17,7 @@ import { revokeCurrentClientSession } from '../domain/client-sessions'
 import { EMAIL_AUTH_COOKIE, EMAIL_AUTH_TTL_SECONDS, emailAuthAvailable, startEmailAuth, verifyEmailAuth } from '../domain/email-auth'
 import {
   acceptInvite,
+  acceptVerifiedInvite,
   bootstrapOwner,
   checkInvite,
   createAgent,
@@ -27,6 +29,8 @@ import {
   listAgents,
   listInvites,
   login,
+  signInVerifiedMember,
+  usesVerifiedMembership,
   revokeAgentToken,
   revokeInvite,
   revokeSession,
@@ -41,6 +45,7 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
   app.get('/auth/state', async () => ({
     bootstrapped: isBootstrapped(ctx),
     ...(emailAuthAvailable(ctx) ? { emailAuth: true } : {}),
+    ...(usesVerifiedMembership(ctx) ? { verifiedMembership: true } : {}),
   }))
 
   app.post('/auth/email/start', { config: authRateLimit(ctx) }, async (req, reply) => {
@@ -61,6 +66,12 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
     verifyEmailAuth(ctx, req.cookies[EMAIL_AUTH_COOKIE], code)
     return { verified: true }
   })
+  app.post('/auth/email/session', { config: authRateLimit(ctx) }, async (req, reply) => {
+    const { actor, session } = signInVerifiedMember(ctx, req.cookies[EMAIL_AUTH_COOKIE])
+    reply.clearCookie(EMAIL_AUTH_COOKIE, { path: '/' })
+    setSessionCookie(ctx, reply, session)
+    return { actor, csrfToken: session.csrfToken }
+  })
 
   app.post('/auth/bootstrap', { config: authRateLimit(ctx) }, async (req, reply) => {
     const input = parse(bootstrapInput, req.body)
@@ -80,6 +91,7 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
     if (req.auth?.sessionId) revokeSession(ctx, req.auth.sessionId)
     if (req.auth?.clientSessionId) revokeCurrentClientSession(ctx, req.auth.actor, req.auth.clientSessionId)
     reply.clearCookie(SESSION_COOKIE, { path: '/' })
+    reply.clearCookie(EMAIL_AUTH_COOKIE, { path: '/' })
     return { ok: true }
   })
 
@@ -104,6 +116,12 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: AppContext): v
   })
   app.post('/invites/accept', { config: authRateLimit(ctx) }, async (req, reply) => {
     const { actor, session } = await acceptInvite(ctx, parse(acceptInviteInput, req.body))
+    setSessionCookie(ctx, reply, session)
+    return reply.status(201).send({ actor, csrfToken: session.csrfToken })
+  })
+  app.post('/invites/accept-verified', { config: authRateLimit(ctx) }, async (req, reply) => {
+    const { actor, session } = acceptVerifiedInvite(ctx, parse(acceptVerifiedInviteInput, req.body), req.cookies[EMAIL_AUTH_COOKIE])
+    reply.clearCookie(EMAIL_AUTH_COOKIE, { path: '/' })
     setSessionCookie(ctx, reply, session)
     return reply.status(201).send({ actor, csrfToken: session.csrfToken })
   })

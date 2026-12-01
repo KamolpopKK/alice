@@ -30,7 +30,7 @@ export class Mutation {
     readonly actor: Actor | null,
   ) {}
 
-  record(input: RecordInput): string {
+  record(input: RecordInput, actorId = this.actor?.id ?? null): string {
     // fault injection สำหรับพิสูจน์ atomicity ใน system test เท่านั้น
     if (process.env.NODE_ENV === 'test' && process.env.ALICE_TEST_FAIL_ACTIVITY_VERB === input.verb) {
       throw new Error(`injected activity failure for ${input.verb}`)
@@ -41,7 +41,7 @@ export class Mutation {
         `INSERT INTO activity_events (id, workspace_id, actor_id, verb, resource_type, resource_id, data, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, this.workspaceId, this.actor?.id ?? null, input.verb, input.resource.type, input.resource.id, JSON.stringify(input.data ?? {}), this.now)
+      .run(id, this.workspaceId, actorId, input.verb, input.resource.type, input.resource.id, JSON.stringify(input.data ?? {}), this.now)
     this.activityIds.push(id)
     this.verbs.push(input.verb)
     for (const ref of [input.resource, ...(input.alsoInvalidate ?? [])]) {

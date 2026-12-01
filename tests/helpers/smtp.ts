@@ -31,6 +31,7 @@ export async function startSmtp() {
   if (!address || typeof address === 'string') throw new Error('SMTP did not listen on TCP')
   return {
     messages,
+    lastCode: () => messages.at(-1)?.match(/\bis (\d{8})\./)?.[1],
     setFailing: (value: boolean) => { failing = value },
     env: {
       ALICE_SMTP_URL: `smtp://127.0.0.1:${address.port}`,

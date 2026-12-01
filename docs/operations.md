@@ -50,6 +50,11 @@ Configure the three email settings together. Production email verification requi
 public origin. Codes are valid for 10 minutes and can be tried five times. Keep SMTP credentials
 and the verification secret outside source control.
 
+When email verification is enabled, a person redeeming an invitation verifies their email first.
+Set a recipient address when you create the invitation. Alice checks that the verified address
+matches it before creating the member account. The member can return by choosing **Sign in with
+email** and requesting a new code.
+
 `compose.yaml` also reads these from `.env`:
 
 | Variable | Default | Notes |

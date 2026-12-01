@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Copy, KeyRound, Plus, RotateCw, UserPlus } from 'lucide-react'
 import type { AgentTokenInfo, PublicActor } from '../../shared/contracts'
 import { client } from '../api'
+import { useAuth } from '../auth'
 import { ClientSessions } from '../components/ClientSessions'
 import { formatDate } from '../components/ui'
 import { errorText } from '../tasks/TaskDetail'
@@ -44,15 +45,18 @@ function SecretReveal({ label, value, onDismiss }: { label: string; value: strin
 }
 
 function Invites() {
+  const { verifiedMembership } = useAuth()
   const qc = useQueryClient()
   const invites = useQuery({ queryKey: ['invites'], queryFn: () => client.invites.list().then((items) => ({ items })) })
   const [note, setNote] = useState('')
+  const [email, setEmail] = useState('')
   const [url, setUrl] = useState<string | null>(null)
   const create = useMutation({
-    mutationFn: () => client.invites.create({ note }),
+    mutationFn: () => client.invites.create({ note, ...(email ? { email } : {}) }),
     onSuccess: (res) => {
       setUrl(res.url)
       setNote('')
+      setEmail('')
       void qc.invalidateQueries({ queryKey: ['invites'] })
     },
   })
@@ -70,6 +74,7 @@ function Invites() {
           create.mutate()
         }}
       >
+        {verifiedMembership && <TextField label="Recipient email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />}
         <TextField label="Note (optional)" placeholder="Who is this for?" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} />
         <Button variant="primary" type="submit" icon={UserPlus} loading={create.isPending}>
           Create invite link
@@ -96,7 +101,7 @@ function Invites() {
           <tbody>
             {invites.data.items.map((i) => (
               <tr key={i.id}>
-                <td>{i.note || <span className="ui-text-muted">—</span>}</td>
+                <td>{i.note || i.email || <span className="ui-text-muted">—</span>}</td>
                 <td>
                   <Badge tone={i.status === 'pending' ? 'info' : i.status === 'used' ? 'success' : 'neutral'}>{i.status}</Badge>
                 </td>

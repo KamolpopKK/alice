@@ -733,6 +733,17 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX email_auth_expiry ON email_auth_challenges(expires_at);
     `,
   },
+  {
+    version: 22,
+    name: 'verified_human_email',
+    sql: `
+      ALTER TABLE human_credentials ADD COLUMN email TEXT;
+      ALTER TABLE human_credentials ADD COLUMN email_key TEXT;
+      ALTER TABLE human_credentials ADD COLUMN email_verified_at TEXT;
+      CREATE UNIQUE INDEX human_credentials_email ON human_credentials(email_key) WHERE email_key IS NOT NULL;
+      ALTER TABLE invites ADD COLUMN email TEXT;
+    `,
+  },
 ]
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version

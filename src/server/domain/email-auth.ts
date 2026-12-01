@@ -124,3 +124,11 @@ export function verifiedEmail(ctx: AppContext, token: string | undefined, purpos
   if (!row || row.verified_at === null || row.purpose !== purpose) throw invalidCode()
   return { email: row.email, emailKey: row.email_key, proofId: row.token_hash }
 }
+
+export function consumeEmailProof(ctx: AppContext, proofId: string): void {
+  const now = Date.now()
+  const { changes } = ctx.db.prepare(
+    'UPDATE email_auth_challenges SET consumed_at = ? WHERE workspace_id = ? AND token_hash = ? AND verified_at IS NOT NULL AND consumed_at IS NULL AND expires_at > ?',
+  ).run(now, ctx.workspaceId, proofId, now)
+  if (!changes) throw invalidCode()
+}

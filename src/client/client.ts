@@ -36,6 +36,7 @@ import type {
   TaskRelations,
   TaskStatus,
   acceptInviteInput,
+  acceptVerifiedInviteInput,
   bootstrapInput,
   createInviteInput,
   createDocumentInput,
@@ -195,7 +196,7 @@ export class AliceClient {
   }
 
   readonly auth = {
-    state: () => this.get<{ bootstrapped: boolean; emailAuth?: boolean }>('/auth/state'),
+    state: () => this.get<{ bootstrapped: boolean; emailAuth?: boolean; verifiedMembership?: boolean }>('/auth/state'),
     me: () => this.get<{ actor: PublicActor; csrfToken: string | null; via?: string }>('/auth/me'),
     login: (input: In<typeof loginInput>) => this.call<SignedIn>('POST', '/auth/login', { body: input }),
     bootstrap: (input: In<typeof bootstrapInput>) => this.call<SignedIn>('POST', '/auth/bootstrap', { body: input }),
@@ -203,6 +204,7 @@ export class AliceClient {
     startEmail: (input: { email: string; purpose: EmailAuthPurpose }) =>
       this.call<{ sent: true }>('POST', '/auth/email/start', { body: input }),
     verifyEmail: (code: string) => this.call<{ verified: true }>('POST', '/auth/email/verify', { body: { code } }),
+    emailSession: () => this.call<SignedIn>('POST', '/auth/email/session', { body: {} }),
     /** Rotates a native client's refresh credential. */
     refresh: (refreshToken: string) => this.call<ClientCredentials>('POST', '/auth/refresh', { body: { refreshToken } }),
     /** Revokes a session using only its refresh credential (always succeeds; reveals nothing). */
@@ -230,6 +232,7 @@ export class AliceClient {
     revoke: (id: string) => this.call<{ invite: InviteInfo }>('POST', `/invites/${enc(id)}/revoke`, { body: {} }),
     check: (token: string) => this.call<{ valid: boolean }>('POST', '/invites/check', { body: { token } }),
     accept: (input: In<typeof acceptInviteInput>) => this.call<SignedIn>('POST', '/invites/accept', { body: input }),
+    acceptVerified: (input: In<typeof acceptVerifiedInviteInput>) => this.call<SignedIn>('POST', '/invites/accept-verified', { body: input }),
   }
 
   readonly actors = {

@@ -47,11 +47,17 @@ export function EmailVerificationForm({ purpose, onVerified }: {
   const verify = useSubmit(
     () => client.auth.verifyEmail(code),
     async () => {
-      await onVerified()
       setStep('verified')
+      await onVerified()
     },
   )
-  if (step === 'verified') return <p role="status">Email verified.</p>
+  if (step === 'verified') return (
+    <div className="stack">
+      <p role="status">Email verified.</p>
+      <ErrorMessage error={verify.error} />
+      {verify.error != null && <button type="button" onClick={() => setStep('email')}>Start over</button>}
+    </div>
+  )
   if (step === 'email') {
     return (
       <form onSubmit={send.submit} className="stack">
@@ -85,16 +91,20 @@ export function LoginPage() {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [verifyEmail, setVerifyEmail] = useState(false)
+  const signedIn = async () => {
+    await refresh()
+    navigate(safeReturnPath(location.state), { replace: true })
+  }
   const { submit, error, busy } = useSubmit(
     () => client.auth.login({ username, password }),
-    async () => {
-      await refresh()
-      navigate(safeReturnPath(location.state), { replace: true })
-    },
+    signedIn,
   )
   return (
     <AuthCard title="Sign in" voice="login">
-      {emailAuth && verifyEmail ? <EmailVerificationForm purpose="sign-in" onVerified={() => undefined} /> : <form onSubmit={submit} className="stack">
+      {emailAuth && verifyEmail ? <EmailVerificationForm purpose="sign-in" onVerified={async () => {
+        await client.auth.emailSession()
+        await signedIn()
+      }} /> : <form onSubmit={submit} className="stack">
         <TextInput label="Username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required autoFocus />
         <PasswordInput label="Password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
         <ErrorMessage error={error} />
@@ -102,7 +112,7 @@ export function LoginPage() {
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
       </form>}
-      {emailAuth && <button type="button" onClick={() => setVerifyEmail(!verifyEmail)}>{verifyEmail ? 'Sign in with username' : 'Verify your email'}</button>}
+      {emailAuth && <button type="button" onClick={() => setVerifyEmail(!verifyEmail)}>{verifyEmail ? 'Sign in with username' : 'Sign in with email'}</button>}
     </AuthCard>
   )
 }
@@ -179,14 +189,15 @@ export function SetupPage() {
 
 export function InvitePage() {
   const { token = '' } = useParams()
-  const { refresh } = useAuth()
+  const { refresh, verifiedMembership } = useAuth()
   const navigate = useNavigate()
   const check = useQuery({ queryKey: ['invite-check', token], queryFn: () => client.invites.check(token), retry: false })
   const [username, setUsername] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [password, setPassword] = useState('')
+  const [verified, setVerified] = useState(false)
   const { submit, error, busy } = useSubmit(
-    () => client.invites.accept({ token, username, displayName, password }),
+    () => verifiedMembership ? client.invites.acceptVerified({ token, displayName }) : client.invites.accept({ token, username, displayName, password }),
     async () => {
       // บัญชีใหม่บนอุปกรณ์นี้: ไม่ต้องบอกว่าอะไรเปลี่ยนไป
       markWhatsNewSeen()
@@ -198,14 +209,19 @@ export function InvitePage() {
     return <AuthCard title="Invite unavailable" intro="This invite link is invalid, expired, or has already been used. Ask the workspace owner for a new one." />
   }
   return (
-    <AuthCard title="Join Alice" voice="invite" intro="Choose how your name appears to teammates and agents.">
+    <AuthCard title="Join Alice" voice="invite" intro={verifiedMembership && !verified ? 'Verify your email to accept this invitation.' : 'Choose how your name appears to teammates and agents.'}>
+      {verifiedMembership && !verified ? <EmailVerificationForm purpose="join" onVerified={() => setVerified(true)} /> : (
       <form onSubmit={submit} className="stack">
-        <AccountFields {...{ username, setUsername, displayName, setDisplayName, password, setPassword }} />
+        {verifiedMembership
+          ? <TextInput label="Display name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} required maxLength={80} autoComplete="name" autoFocus />
+          : <AccountFields {...{ username, setUsername, displayName, setDisplayName, password, setPassword }} />}
         <ErrorMessage error={error} />
+        {verifiedMembership && error != null && <button type="button" onClick={() => setVerified(false)}>Verify email again</button>}
         <button className="primary" type="submit" disabled={busy}>
           Create account
         </button>
       </form>
+      )}
     </AuthCard>
   )
 }

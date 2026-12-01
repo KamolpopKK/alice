@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import path from 'node:path'
 import Database from 'better-sqlite3'
 import { startApp, type RunningApp } from '../helpers/app'
-import { HttpClient } from '../helpers/client'
+import { bootstrapOwner, HttpClient } from '../helpers/client'
 import { startSmtp } from '../helpers/smtp'
 
 describe('email OTP', () => {
@@ -18,16 +18,16 @@ describe('email OTP', () => {
     await smtp?.stop()
   })
 
-  async function issue(email: string) {
+  async function issue(email: string, purpose = 'join') {
     const client = new HttpClient(app.url)
-    const response = await client.post('/api/auth/email/start', { email, purpose: 'join' })
+    const response = await client.post('/api/auth/email/start', { email, purpose })
     expect(response.status).toBe(202)
     expect(response.body).toEqual({ sent: true })
     const cookie = response.headers.getSetCookie()[0]
     expect(cookie).toContain('HttpOnly')
     expect(cookie).toContain('SameSite=Strict')
     client.cookie = cookie.split(';')[0]
-    const code = smtp.messages.at(-1)?.match(/\bis (\d{8})\./)?.[1]
+    const code = smtp.lastCode()
     if (!code) throw new Error('No verification code in test mailbox')
     return { client, code }
   }
@@ -80,5 +80,45 @@ describe('email OTP', () => {
     } finally {
       smtp.setFailing(false)
     }
+  })
+
+  it('binds invitations to verified recipients and lets them return with an OTP', async () => {
+    const owner = await bootstrapOwner(app)
+    const invite = await owner.post<{ url: string }>('/api/invites', { email: 'invited@example.test' })
+    expect(invite.status).toBe(201)
+    const token = new URL(invite.body.url).pathname.split('/').at(-1)!
+    const input = { token, displayName: 'Invited Member' }
+    const stranger = new HttpClient(app.url)
+    expect((await stranger.post('/api/invites/accept-verified', input)).status).toBe(401)
+    expect((await stranger.post('/api/invites/accept', { ...input, username: 'legacy', password: 'legacy-pass-123' })).status).toBe(401)
+
+    const wrong = await issue('other@example.test')
+    expect((await wrong.client.post('/api/auth/email/verify', { code: wrong.code })).status).toBe(200)
+    expect((await wrong.client.post('/api/invites/accept-verified', input)).status).toBe(401)
+    const member = await issue('invited@example.test')
+    expect((await member.client.post('/api/auth/email/verify', { code: member.code })).status).toBe(200)
+    expect((await member.client.post('/api/auth/email/session')).status).toBe(401)
+    const accepted = await Promise.all([
+      member.client.post('/api/invites/accept-verified', input),
+      member.client.post('/api/invites/accept-verified', input),
+    ])
+    expect(accepted.map((response) => response.status).sort()).toEqual([201, 401])
+    expect((await member.client.get('/api/auth/me')).body).toMatchObject({ actor: { displayName: input.displayName } })
+
+    // Advance the fixture's issuance clock past the resend window.
+    const db = new Database(path.join(app.dataDir, 'alice.db'))
+    try {
+      db.prepare('UPDATE email_auth_challenges SET issued_at = issued_at - 30001 WHERE email = ?').run('invited@example.test')
+    } finally {
+      db.close()
+    }
+    const returning = await issue('invited@example.test', 'sign-in')
+    expect((await returning.client.post('/api/auth/email/verify', { code: returning.code })).status).toBe(200)
+    expect((await returning.client.post('/api/auth/email/session')).status).toBe(200)
+    expect((await returning.client.get('/api/auth/me')).body).toMatchObject({ actor: { displayName: input.displayName } })
+
+    const unknown = await issue('no-membership@example.test', 'sign-in')
+    expect((await unknown.client.post('/api/auth/email/verify', { code: unknown.code })).status).toBe(200)
+    expect((await unknown.client.post('/api/auth/email/session')).status).toBe(403)
   })
 })

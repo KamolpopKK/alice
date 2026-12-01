@@ -27,7 +27,9 @@ export const verifyEmailAuthInput = z.object({ code: z.string().regex(/^\d{8}$/)
 export const createInviteInput = z.object({
   note: z.string().trim().max(200).default(''),
   expiresInHours: z.number().int().min(1).max(24 * 30).default(72),
+  email: emailAddress.optional(),
 })
+export const acceptVerifiedInviteInput = z.object({ token: z.string().min(1).max(512), displayName: displayNameSchema })
 export const acceptInviteInput = z.object({
   token: z.string().min(1).max(512),
   username: usernameSchema,
@@ -58,6 +60,7 @@ export interface AgentTokenInfo {
 }
 
 export interface InviteInfo {
+  email?: string
   id: string
   note: string
   createdAt: string
