@@ -175,6 +175,8 @@ pub fn run() {
             commands::checkout_bind,
             commands::checkout_unbind,
             commands::checkout_status,
+            commands::checkout_commit_preview,
+            commands::checkout_commit,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Alice Desktop")

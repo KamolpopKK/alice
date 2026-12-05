@@ -769,6 +769,23 @@ impl Core {
         self.checkouts.unbind(profile, project_id)
     }
 
+    fn bound_checkout(&self, profile: &str, project_id: &str) -> Result<PathBuf> {
+        self.require_active(profile)?;
+        self.checkouts.get(profile, project_id).map(|b| b.path).ok_or_else(|| NativeError::new("CHECKOUT_NOT_BOUND", "Bind a checkout folder for this project first"))
+    }
+
+    /// What a commit would record in the bound checkout. Reads only.
+    pub async fn checkout_commit_preview(&self, profile: &str, project_id: &str) -> Result<crate::checkout::CommitPreview> {
+        let path = self.bound_checkout(profile, project_id)?;
+        tokio::task::spawn_blocking(move || crate::checkout::commit_preview(&path)).await.map_err(|_| NativeError::new("CHECKOUT_ERROR", "The checkout could not be read"))?
+    }
+
+    /// Commits the confirmed files after re-checking the branch, HEAD and each file's content. Never pushes.
+    pub async fn checkout_commit(&self, profile: &str, project_id: &str, input: crate::checkout::CommitInput) -> Result<crate::checkout::CommitResult> {
+        let path = self.bound_checkout(profile, project_id)?;
+        tokio::task::spawn_blocking(move || crate::checkout::commit_selected(&path, &input)).await.map_err(|_| NativeError::new("CHECKOUT_ERROR", "The commit could not be made"))?
+    }
+
     /// The bound checkout's state from Git, with GitLab's branch head and merge requests from the server.
     /// The server receives the branch name only.
     pub async fn checkout_status(&self, profile: &str, project_id: &str) -> Result<Option<crate::checkout::CheckoutStatus>> {

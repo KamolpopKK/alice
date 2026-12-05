@@ -101,3 +101,18 @@
   display: grid;
   gap: var(--ui-space-1);
 }
+.commit-review {
+  display: grid;
+  gap: var(--ui-space-3);
+}
+.commit-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--ui-space-2);
+}
+.commit-diff {
+  max-height: 320px;
+  overflow: auto;
+}

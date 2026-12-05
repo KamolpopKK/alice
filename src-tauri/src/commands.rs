@@ -355,3 +355,17 @@ pub async fn checkout_status(core: CoreState<'_>, profile: String, project_id: S
     let core = Arc::clone(&core);
     core.checkout_status(&profile, &project_id).await
 }
+
+/// The files a commit would record, with diffs, for the person to review on this Mac.
+#[tauri::command]
+pub async fn checkout_commit_preview(core: CoreState<'_>, profile: String, project_id: String) -> Result<crate::checkout::CommitPreview> {
+    let core = Arc::clone(&core);
+    core.checkout_commit_preview(&profile, &project_id).await
+}
+
+/// Commits only the confirmed files; refuses when anything changed since the preview. Never pushes.
+#[tauri::command]
+pub async fn checkout_commit(core: CoreState<'_>, profile: String, project_id: String, input: crate::checkout::CommitInput) -> Result<crate::checkout::CommitResult> {
+    let core = Arc::clone(&core);
+    core.checkout_commit(&profile, &project_id, input).await
+}

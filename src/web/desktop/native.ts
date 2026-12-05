@@ -123,6 +123,23 @@ export interface CheckoutStatus {
   notes: string[]
 }
 
+/** What a commit would record; shown on this Mac only. */
+export interface CommitPreview {
+  path: string
+  branch: string
+  headSha: string | null
+  remoteProject: string | null
+  files: Array<CheckoutStatus['changes'][number] & { previousPath?: string; fingerprint: string | null; diff: string; diffTruncated: boolean }>
+  blocked: CheckoutStatus['changes']
+}
+
+export interface CommitInput {
+  message: string
+  branch: string
+  headSha: string | null
+  files: Array<{ path: string; fingerprint: string | null }>
+}
+
 export const isNativeError = (e: unknown): e is NativeError => typeof e === 'object' && e !== null && 'code' in e && 'message' in e
 
 export const native = {
@@ -173,6 +190,9 @@ export const native = {
   checkoutBind: (profile: string, projectId: string, folder: string) => invoke<CheckoutBinding>('checkout_bind', { profile, projectId, folder }),
   checkoutUnbind: (profile: string, projectId: string) => invoke<boolean>('checkout_unbind', { profile, projectId }),
   checkoutStatus: (profile: string, projectId: string) => invoke<CheckoutStatus | null>('checkout_status', { profile, projectId }),
+  checkoutCommitPreview: (profile: string, projectId: string) => invoke<CommitPreview>('checkout_commit_preview', { profile, projectId }),
+  checkoutCommit: (profile: string, projectId: string, input: CommitInput) =>
+    invoke<{ commitSha: string; branch: string; files: string[] }>('checkout_commit', { profile, projectId, input }),
   editorLeaveReply: (requestId: string, discard: boolean) => invoke<void>('editor_leave_reply', { input: { requestId, discard } }),
   onEditorLeaveRequested: (fn: (e: { requestId: string; action: 'close' | 'exit' }) => void): Promise<UnlistenFn> =>
     listen<{ requestId: string; action: 'close' | 'exit' }>('alice://editor-leave-requested', (e) => fn(e.payload)),

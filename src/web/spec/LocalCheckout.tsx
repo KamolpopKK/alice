@@ -4,6 +4,7 @@ import { FolderGit2, RefreshCw } from 'lucide-react'
 import type { Project } from '../../shared/contracts'
 import { native, type CheckoutStage, type CheckoutStatus } from '../desktop/native'
 import { errorText } from '../tasks/TaskDetail'
+import { CommitReview } from './CommitReview'
 import { Badge, Banner, Button, ConfirmDialog, Skeleton, TextField, type Tone } from '../ui'
 
 const STAGES: Record<CheckoutStage, { label: string; tone: Tone }> = {
@@ -94,6 +95,8 @@ export function LocalCheckout({ project }: { project: Project }) {
   const [folder, setFolder] = useState('')
   const [changing, setChanging] = useState(false)
   const [confirming, setConfirming] = useState(false)
+  const [committing, setCommitting] = useState(false)
+  const [committed, setCommitted] = useState<string | null>(null)
   const bind = useMutation({
     mutationFn: () => native.checkoutBind(profile.data!, project.id, folder),
     onSuccess: () => {
@@ -126,6 +129,23 @@ export function LocalCheckout({ project }: { project: Project }) {
         </Banner>
       )}
       {status.data && <StatusView s={status.data} />}
+      {committed && (
+        <Banner tone="success" title="Committed" onDismiss={() => setCommitted(null)}>
+          <code>{committed.slice(0, 8)}</code> is on your branch on this Mac. It is not pushed.
+        </Banner>
+      )}
+      {committing && profile.data && (
+        <CommitReview
+          profile={profile.data}
+          projectId={project.id}
+          onCancel={() => setCommitting(false)}
+          onDone={(sha) => {
+            setCommitting(false)
+            setCommitted(sha)
+            void qc.invalidateQueries({ queryKey: key })
+          }}
+        />
+      )}
       {(!bound || changing) && !status.isLoading ? (
         <form className="spec-form" onSubmit={submit} aria-label="Bind a checkout">
           <p className="resource-meta">Bind your local clone of the spec repository to see what is not committed, not pushed or already in a merge request. The folder stays on this Mac.</p>
@@ -145,6 +165,11 @@ export function LocalCheckout({ project }: { project: Project }) {
       ) : (
         bound && (
           <div className="resource-actions">
+            {!committing && (status.data?.changesTotal ?? 0) > 0 && (
+              <Button variant="primary" onClick={() => setCommitting(true)}>
+                Review and commit…
+              </Button>
+            )}
             <Button icon={RefreshCw} onClick={() => void status.refetch()} disabled={status.isFetching}>
               {status.isFetching ? 'Checking…' : 'Check again'}
             </Button>

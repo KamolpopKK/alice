@@ -95,6 +95,11 @@ fn validate_project_id(id: &str) -> Result<()> {
 
 /// Runs git with fixed arguments in `dir`: no shell, no terminal prompts, no optional locks, bounded time.
 fn git(dir: &Path, args: &[&str], timeout: Duration) -> std::result::Result<String, String> {
+    git_ok(dir, args, timeout, &[0])
+}
+
+/// Like `git`, accepting the listed exit codes as success (`git diff --no-index` exits 1 on a difference).
+fn git_ok(dir: &Path, args: &[&str], timeout: Duration, ok: &[i32]) -> std::result::Result<String, String> {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(dir).args(args);
     cmd.env("GIT_TERMINAL_PROMPT", "0").env("GIT_OPTIONAL_LOCKS", "0").env("LC_ALL", "C").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE");
@@ -131,7 +136,7 @@ fn git(dir: &Path, args: &[&str], timeout: Duration) -> std::result::Result<Stri
     };
     let out = String::from_utf8_lossy(&out.join().unwrap_or_default()).into_owned();
     let err = String::from_utf8_lossy(&err.join().unwrap_or_default()).into_owned();
-    if status.success() {
+    if status.code().is_some_and(|c| ok.contains(&c)) {
         Ok(out)
     } else {
         Err(err.lines().find(|l| !l.trim().is_empty()).unwrap_or("Git failed").trim().to_string())
@@ -157,6 +162,9 @@ pub struct ChangedFile {
     pub change: &'static str,
     /// Already in the index (staged) — Commit later records only files the person picks.
     pub staged: bool,
+    /// The old path of a renamed file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_path: Option<String>,
 }
 
 /// What `git ls-remote` said about the branch on its remote.
@@ -189,9 +197,7 @@ fn parse_status(raw: &str) -> Vec<ChangedFile> {
         }
         let (x, y) = (entry.as_bytes()[0] as char, entry.as_bytes()[1] as char);
         let path = entry[3..].to_string();
-        if x == 'R' || x == 'C' {
-            parts.next(); // ชื่อเดิมของไฟล์ที่ rename
-        }
+        let previous_path = if x == 'R' || x == 'C' { parts.next().map(str::to_string) } else { None }; // ชื่อเดิมของไฟล์ที่ rename
         let change = match (x, y) {
             ('?', '?') => "untracked",
             ('U', _) | (_, 'U') | ('A', 'A') | ('D', 'D') => "conflicted",
@@ -200,7 +206,7 @@ fn parse_status(raw: &str) -> Vec<ChangedFile> {
             ('D', _) | (_, 'D') => "deleted",
             _ => "modified",
         };
-        out.push(ChangedFile { path, change, staged: x != ' ' && x != '?' });
+        out.push(ChangedFile { path, change, staged: x != ' ' && x != '?', previous_path });
     }
     out
 }
@@ -222,8 +228,17 @@ pub fn remote_project(url: &str) -> Option<String> {
     (!path.is_empty() && !path.starts_with('~')).then(|| path.to_string())
 }
 
+/// The checkout without asking any remote.
+fn inspect_local(folder: &Path) -> Result<LocalCheckout> {
+    inspect_with(folder, None)
+}
+
 /// Reads the checkout's state from Git. Only the remote check touches the network.
 pub fn inspect(folder: &Path, remote_timeout: Duration) -> Result<LocalCheckout> {
+    inspect_with(folder, Some(remote_timeout))
+}
+
+fn inspect_with(folder: &Path, remote_timeout: Option<Duration>) -> Result<LocalCheckout> {
     let path = work_tree_top(folder).map_err(|_| NativeError::new("CHECKOUT_MISSING", "The bound folder is no longer a Git checkout; bind it again"))?;
     let local = |args: &[&str]| git(&path, args, LOCAL_TIMEOUT);
     let branch = local(&["symbolic-ref", "--quiet", "--short", "HEAD"]).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
@@ -240,7 +255,8 @@ pub fn inspect(folder: &Path, remote_timeout: Duration) -> Result<LocalCheckout>
     let remote_head = match (&branch, &remote_name) {
         (None, _) => RemoteHead::Unverifiable("HEAD is not on a branch".to_string()),
         (_, None) => RemoteHead::Unverifiable("The checkout has no remote".to_string()),
-        (Some(b), Some(r)) => match git(&path, &["ls-remote", "--heads", "--", r, &format!("refs/heads/{b}")], remote_timeout) {
+        _ if remote_timeout.is_none() => RemoteHead::Unverifiable("Not checked".to_string()),
+        (Some(b), Some(r)) => match git(&path, &["ls-remote", "--heads", "--", r, &format!("refs/heads/{b}")], remote_timeout.unwrap()) {
             Ok(out) => {
                 let wanted = format!("refs/heads/{b}");
                 match out.lines().filter_map(|l| l.split_once('\t')).find(|(_, name)| *name == wanted) {
@@ -435,4 +451,169 @@ pub fn combine(local: &LocalCheckout, server: &ServerView) -> Result<CheckoutSta
         merge_requests,
         notes,
     })
+}
+
+// ---------- Commit only the files the person confirmed ----------
+
+const MAX_DIFF_BYTES: usize = 200_000;
+const MAX_MESSAGE_CHARS: usize = 10_000;
+
+/// One file in the commit preview: its diff against HEAD and a fingerprint of the content now.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewFile {
+    #[serde(flatten)]
+    pub file: ChangedFile,
+    /// `git hash-object` of the file now; None when it is deleted.
+    pub fingerprint: Option<String>,
+    pub diff: String,
+    pub diff_truncated: bool,
+}
+
+/// What a commit would record, shown before the person confirms. Nothing here leaves the Mac.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitPreview {
+    pub path: String,
+    pub branch: String,
+    pub head_sha: Option<String>,
+    pub remote_project: Option<String>,
+    pub files: Vec<PreviewFile>,
+    /// Files that can't be committed from here (conflicts), listed so nothing is silently left out.
+    pub blocked: Vec<ChangedFile>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitFile {
+    pub path: String,
+    pub fingerprint: Option<String>,
+}
+
+/// The person's confirmation: exactly what they saw.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitInput {
+    pub message: String,
+    pub branch: String,
+    pub head_sha: Option<String>,
+    pub files: Vec<CommitFile>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitResult {
+    pub commit_sha: String,
+    pub branch: String,
+    pub files: Vec<String>,
+}
+
+fn fingerprint(top: &Path, rel: &str) -> std::result::Result<Option<String>, String> {
+    if std::fs::symlink_metadata(top.join(rel)).is_err() {
+        return Ok(None);
+    }
+    git(top, &["hash-object", "--", rel], LOCAL_TIMEOUT).map(|s| Some(s.trim().to_string()))
+}
+
+fn file_diff(top: &Path, f: &ChangedFile) -> (String, bool) {
+    let out = if f.change == "untracked" {
+        git_ok(top, &["diff", "--no-color", "--no-ext-diff", "--no-index", "--", "/dev/null", &f.path], LOCAL_TIMEOUT, &[0, 1])
+    } else {
+        let mut args = vec!["diff", "--no-color", "--no-ext-diff", "-M", "HEAD", "--"];
+        if let Some(prev) = &f.previous_path {
+            args.push(prev);
+        }
+        args.push(&f.path);
+        git(top, &args, LOCAL_TIMEOUT)
+    };
+    let mut diff = out.unwrap_or_else(|e| format!("(the diff could not be shown: {e})"));
+    if diff.len() > MAX_DIFF_BYTES {
+        let mut cut = MAX_DIFF_BYTES;
+        while !diff.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        diff.truncate(cut);
+        return (diff, true);
+    }
+    (diff, false)
+}
+
+/// The files that differ from HEAD with their diffs and fingerprints. Reads only.
+pub fn commit_preview(folder: &Path) -> Result<CommitPreview> {
+    let local = inspect_local(folder)?;
+    let branch = local.branch.clone().ok_or_else(|| NativeError::new("CHECKOUT_DETACHED", "Switch to a branch before committing"))?;
+    let (blocked, files): (Vec<_>, Vec<_>) = local.changes.into_iter().partition(|c| c.change == "conflicted");
+    let mut out = Vec::new();
+    for f in files.into_iter().take(MAX_LISTED_FILES) {
+        let fp = fingerprint(&local.path, &f.path).map_err(|_| NativeError::new("CHECKOUT_ERROR", "Git could not read a changed file"))?;
+        let (diff, diff_truncated) = file_diff(&local.path, &f);
+        out.push(PreviewFile { file: f, fingerprint: fp, diff, diff_truncated });
+    }
+    Ok(CommitPreview { path: local.path.display().to_string(), branch, head_sha: local.head, remote_project: local.remote_project, files: out, blocked })
+}
+
+/// Commits exactly the confirmed files after checking that nothing changed since the preview.
+/// Other staged changes stay staged and out of the commit; nothing is pushed.
+pub fn commit_selected(folder: &Path, input: &CommitInput) -> Result<CommitResult> {
+    let message = input.message.trim();
+    if message.is_empty() {
+        return Err(NativeError::invalid("Write a commit message"));
+    }
+    if message.chars().count() > MAX_MESSAGE_CHARS || message.contains('\0') {
+        return Err(NativeError::invalid("The commit message is too long or has a NUL character"));
+    }
+    if input.files.is_empty() {
+        return Err(NativeError::invalid("Choose at least one file to commit"));
+    }
+    let local = inspect_local(folder)?;
+    let changed = |why: &str| NativeError::new("CHECKOUT_CHANGED", format!("{why}. Review the files again and confirm."));
+    if local.branch.as_deref() != Some(input.branch.as_str()) {
+        return Err(changed("The checkout is on another branch now"));
+    }
+    if local.head != input.head_sha {
+        return Err(changed("New commits arrived on this branch"));
+    }
+    let mut paths: Vec<String> = Vec::new();
+    let mut untracked: Vec<String> = Vec::new();
+    for f in &input.files {
+        let now = local.changes.iter().find(|c| c.path == f.path).ok_or_else(|| changed(&format!("{} no longer has changes", f.path)))?;
+        if now.change == "conflicted" {
+            return Err(NativeError::invalid(format!("{} has a merge conflict; resolve it first", f.path)));
+        }
+        let fp = fingerprint(&local.path, &f.path).map_err(|_| NativeError::new("CHECKOUT_ERROR", "Git could not read a changed file"))?;
+        if fp != f.fingerprint {
+            return Err(changed(&format!("{} changed after you reviewed it", f.path)));
+        }
+        if paths.contains(&f.path) {
+            continue;
+        }
+        if now.change == "untracked" {
+            untracked.push(f.path.clone());
+        }
+        if let Some(prev) = &now.previous_path {
+            paths.push(prev.clone());
+        }
+        paths.push(f.path.clone());
+    }
+    let top = &local.path;
+    let fail = |e: String| NativeError::new("COMMIT_FAILED", format!("Git did not make the commit: {e}"));
+    if !untracked.is_empty() {
+        // ไฟล์ใหม่ต้องเป็นที่รู้จักของ index ก่อน `commit --only` จะรับได้ (intent-to-add ไม่ใส่เนื้อหา)
+        let mut args = vec!["add", "--intent-to-add", "--"];
+        args.extend(untracked.iter().map(String::as_str));
+        git(top, &args, LOCAL_TIMEOUT).map_err(fail)?;
+    }
+    // --only: บันทึกเนื้อหาใน working tree ของไฟล์ที่เลือกเท่านั้น ไม่รวม staged change ของไฟล์อื่น; hook ของ repo ยังทำงานตามปกติ
+    let mut args = vec!["commit", "--only", "--no-edit", "--cleanup=whitespace", "-m", message, "--"];
+    args.extend(paths.iter().map(String::as_str));
+    if let Err(e) = git(top, &args, Duration::from_secs(120)) {
+        if !untracked.is_empty() {
+            let mut undo = vec!["rm", "--cached", "--quiet", "--"];
+            undo.extend(untracked.iter().map(String::as_str));
+            let _ = git(top, &undo, LOCAL_TIMEOUT);
+        }
+        return Err(fail(e));
+    }
+    let sha = git(top, &["rev-parse", "HEAD"], LOCAL_TIMEOUT).map_err(fail)?.trim().to_string();
+    Ok(CommitResult { commit_sha: sha, branch: input.branch.clone(), files: input.files.iter().map(|f| f.path.clone()).collect() })
 }
