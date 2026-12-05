@@ -19,7 +19,7 @@ validation, actor attribution, activity history and live invalidation are identi
   "serverVersion": "0.2.0",
   "publicUrl": "https://alice.example.com",
   "clientApi": { "current": 1, "minimum": 1, "prefix": "/client/v1" },
-  "capabilities": ["projects", "tasks", "documents", "comments", "relationships", "activity", "search", "admin", "idempotency", "events.resume", "device-auth", "client-sessions", "task-pads", "saved-views", "project-planning", "approvals"],
+  "capabilities": ["projects", "tasks", "documents", "comments", "relationships", "activity", "search", "admin", "idempotency", "events.resume", "device-auth", "client-sessions", "task-pads", "saved-views", "project-planning", "approvals", "workflow-templates"],
   "events": { "retentionHours": 24, "maxReplay": 1000 }
 }
 ```
@@ -70,6 +70,7 @@ All routes are below `/client/v1`. Bodies and queries use the shared zod schemas
 | Workspace | `GET /board`, `GET /search`, `GET /activity`, `GET /events` |
 | Task Pads (owner only) | See [Task Pads](#task-pads) |
 | Saved views (owner only) | `GET/POST /saved-views`, `DELETE /saved-views/:id`; see [Saved views](#saved-views) |
+| Workflow templates | `GET/POST /projects/:id/workflow-templates`, `GET /workflow-templates/:id`, `PUT /workflow-templates/:id/draft`, `POST /workflow-templates/:id/publish`, `GET /workflow-templates/:id/versions/:version`, `PUT /workflow-templates/:id/publishers`; see [Workflow templates](#workflow-templates) |
 
 Lists use keyset pagination: `{ items, nextCursor }`. Pass `cursor=<nextCursor>` until it is `null`. `limit`
 is between 1 and 200. Resource ids are opaque server-generated strings; client-supplied ids are never accepted.
@@ -180,6 +181,60 @@ Capability `project-planning`. These routes add planning to projects without cha
 Every change is recorded in activity on the project (`project.member_added`, `project.milestone_completed`, …)
 with the person or agent who made it. Agents read the plan with the MCP tool `get_project_plan` and set
 dates with `update_project`.
+
+## Workflow templates
+
+Capability `workflow-templates`. A workflow template belongs to a project and describes the steps a piece of work
+goes through. It has one editable **draft** and a list of **published versions**. A published version never
+changes, so work that started on version 2 keeps version 2's rules after the template is edited or version 3 is
+published. These routes exist only under `/client/v1`.
+
+- **Graph.** `graph` is `{ nodes, edges }`.
+  - A node is `{ id, kind, title, position: { x, y }, assigneeId, skill, evidence, approverIds }`.
+    - `kind` is `start`, `step` or `end`.
+    - `id` is chosen by the editor (1–40 letters, digits, `-` or `_`) and is unique in the graph.
+    - `position` is only for the canvas.
+    - `assigneeId` names the person or agent who does the step, `skill` the agent skill it uses and `evidence`
+      what must be attached before it finishes (up to 10 lines).
+    - `approverIds` lists the people who approve the step; empty means no approval.
+  - An edge is `{ from, to, kind }`. `next` moves work forward; `request_changes` sends it back to an earlier step.
+  - Up to 100 nodes and 300 edges. Saving a graph with a duplicate node id, a duplicate edge or an edge to a
+    missing node answers `VALIDATION_ERROR`.
+- **Creating.** `POST /projects/:id/workflow-templates` takes `{ name, description? }` and starts the draft as
+  Start → Step 1 → End at draft revision 1. Archived projects answer `INVALID_STATE`.
+- **Reading.** `GET /workflow-templates/:id` returns the draft graph, `draftRevision`, `issues`, `publishers`,
+  `canPublish` and `versions` (newest first). `hasUnpublishedChanges` is true when the draft differs from the
+  latest version. `GET /projects/:id/workflow-templates` lists summaries.
+- **Saving the draft.** `PUT /workflow-templates/:id/draft` takes `{ baseRevision, name?, description?, graph? }`.
+  - `baseRevision` must be the draft revision you loaded. If someone saved in between, the answer is
+    `409 CONFLICT` with `details.draftRevision`; reload before saving again.
+  - A save that changes something increases the revision by one. A save that changes nothing keeps it.
+  - A draft may be incomplete; `issues` says what still blocks publishing.
+- **Issues.** Publishing needs a graph that:
+  - has exactly one Start and one End and at least one step;
+  - follows one main path from Start to End, where each node leads to exactly one next node, nothing leads
+    into Start or out of End, and the path does not loop;
+  - reaches every node from Start;
+  - gives each step at most one `request_changes` edge, pointing back to an earlier step;
+  - names only active members as assignees, and only people as approvers.
+
+  Each issue is `{ code, message, nodeId?, edge? }`; the codes are listed in `WORKFLOW_ISSUE_CODES` in
+  `src/shared/workflows.ts`. The web app can run the same check with `workflowGraphIssues` before saving.
+- **Publishing.** `POST /workflow-templates/:id/publish` takes `{ draftRevision }`, the revision the person
+  reviewed.
+  - The workspace owner and the people named as publishers may publish; anyone else gets `FORBIDDEN`.
+  - A draft that has changed since answers `409 CONFLICT`.
+  - A graph with issues answers `VALIDATION_ERROR` with `details.issues`.
+  - Success answers `201 { version, created: true }`. Publishing the same revision again answers
+    `200 { version, created: false }` with the version it already produced, so a retry never publishes twice.
+- **Versions.** `GET /workflow-templates/:id/versions/:version` returns the published snapshot.
+- **Publishers.** `PUT /workflow-templates/:id/publishers` takes `{ actorIds }` and replaces the list.
+  - Owner only.
+  - Only active people can be publishers; agents never publish.
+
+Only people create, edit and publish templates. Every change is recorded in activity on the template
+(`workflow_template.created`, `workflow_template.draft_saved`, `workflow_template.published`,
+`workflow_template.publishers_changed`), and clients refetch on `workflow_template` events.
 
 ## Saved views
 

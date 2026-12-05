@@ -225,6 +225,10 @@ describe('maintenance purge', () => {
     const keepProject = (await owner.post<ClientContract.ProjectResult>('/api/projects', { name: 'Archived but busy' })).body.project
     await owner.post<ClientContract.TaskResult>('/api/tasks', { title: 'Still here', projectId: keepProject.id })
     await owner.post<ClientContract.ProjectResult>(`/api/projects/${keepProject.id}/archive`)
+    // project ที่มี workflow template เก็บไว้เป็นหลักฐาน แม้ไม่มี task เหลือ
+    const workflowProject = (await owner.post<ClientContract.ProjectResult>('/api/projects', { name: 'Has a workflow' })).body.project
+    expect((await owner.post(`/client/v1/projects/${workflowProject.id}/workflow-templates`, { name: 'Feature' })).status).toBe(201)
+    await owner.post<ClientContract.ProjectResult>(`/api/projects/${workflowProject.id}/archive`)
     const doc = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Churned', body: 'r1' })).body.document
     await owner.patch<ClientContract.DocumentResult>(`/api/documents/${doc.id}`, { body: 'r2' })
     await owner.patch<ClientContract.DocumentResult>(`/api/documents/${doc.id}`, { body: 'r3' })
@@ -234,7 +238,7 @@ describe('maintenance purge', () => {
     const dry = runCli(['purge', '--before', cutoff, '--archived', '--revisions'], { ALICE_DATA_DIR: app.dataDir })
     expect(dry.status, dry.stderr).toBe(0)
     expect(dry.stdout).toContain('archived tasks (with their comments, labels and links): 1')
-    expect(dry.stdout).toContain('archived projects: 1 (skipped 1 that still contain tasks)')
+    expect(dry.stdout).toContain('archived projects: 1 (skipped 2 that still contain tasks or workflow templates)')
     expect(dry.stdout).toMatch(/document revisions \(superseded\): \d+/)
     expect(dry.stdout).toContain('archived documents (with all revisions and links): 1')
     const code = /--confirm ([0-9a-f]{12})/.exec(dry.stdout)![1]
@@ -248,6 +252,7 @@ describe('maintenance purge', () => {
     expect((await owner.get<{ task: Contract.Task }>(`/api/tasks/${task.id}`)).status).toBe(404)
     expect((await owner.get<{ project: Contract.Project }>(`/api/projects/${project.id}`)).status).toBe(404)
     expect((await owner.get<{ project: Contract.Project }>(`/api/projects/${keepProject.id}`)).status).toBe(200)
+    expect((await owner.get<{ project: Contract.Project }>(`/api/projects/${workflowProject.id}`)).status).toBe(200)
     expect((await owner.get<Contract.Page<Contract.SearchResult>>('/api/search?q=zeppelin&archived=all')).body.items).toHaveLength(0)
     const revisions = (await owner.get<Contract.Page<Contract.DocumentRevision>>(`/api/documents/${doc.id}/revisions`)).body.items
     expect(revisions.map((r) => r.number)).toEqual([3])

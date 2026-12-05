@@ -6,6 +6,7 @@ import type { KnowledgeTopic, KnowledgeTopicResult, TopicMutationInput, createKn
 import * as z from 'zod'
 import type { AuthenticationResponseJSON, PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON, RegistrationResponseJSON } from '@simplewebauthn/browser'
 import type { SavedView, createSavedViewInput } from '../shared/saved-views'
+import type { WorkflowTemplate, WorkflowTemplateSummary, WorkflowVersion, createWorkflowTemplateInput, saveWorkflowDraftInput } from '../shared/workflows'
 import type {
   ActivityEvent,
   AccessRequest,
@@ -372,6 +373,24 @@ export class AliceClient {
     approve: (id: string, note?: string) => this.call<{ approval: ApprovalRequest }>('POST', `/approvals/${enc(id)}/approve`, { body: note ? { note } : {} }),
     reject: (id: string, note?: string) => this.call<{ approval: ApprovalRequest }>('POST', `/approvals/${enc(id)}/reject`, { body: note ? { note } : {} }),
     cancel: (id: string) => this.call<{ approval: ApprovalRequest }>('POST', `/approvals/${enc(id)}/cancel`, { body: {} }),
+  }
+
+  /** Workflow templates (capability `workflow-templates`): a draft and immutable published versions. */
+  readonly workflowTemplates = {
+    list: (projectId: string) => this.get<{ items: WorkflowTemplateSummary[] }>(`/projects/${enc(projectId)}/workflow-templates`).then((r) => r.items),
+    get: (id: string) => this.get<{ template: WorkflowTemplate }>(`/workflow-templates/${enc(id)}`).then((r) => r.template),
+    create: (projectId: string, input: In<typeof createWorkflowTemplateInput>) =>
+      this.call<{ template: WorkflowTemplate }>('POST', `/projects/${enc(projectId)}/workflow-templates`, { body: input }).then((r) => r.template),
+    /** `CONFLICT` when `baseRevision` is not the current draft revision: reload, then save again. */
+    saveDraft: (id: string, input: In<typeof saveWorkflowDraftInput>) =>
+      this.call<{ template: WorkflowTemplate }>('PUT', `/workflow-templates/${enc(id)}/draft`, { body: input }).then((r) => r.template),
+    /** Safe to retry: publishing a revision that is already published returns that version. */
+    publish: (id: string, draftRevision: number) =>
+      this.call<{ version: WorkflowVersion; created: boolean }>('POST', `/workflow-templates/${enc(id)}/publish`, { body: { draftRevision } }),
+    version: (id: string, version: number) => this.get<{ version: WorkflowVersion }>(`/workflow-templates/${enc(id)}/versions/${version}`).then((r) => r.version),
+    /** Owner only. */
+    setPublishers: (id: string, actorIds: string[]) =>
+      this.call<{ template: WorkflowTemplate }>('PUT', `/workflow-templates/${enc(id)}/publishers`, { body: { actorIds } }).then((r) => r.template),
   }
 
   /** Saved Tasks views (capability `saved-views`); private to the signed-in human. */

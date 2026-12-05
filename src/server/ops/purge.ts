@@ -46,7 +46,9 @@ export function planPurge(db: DB, cutoffInput: string, scopes: PurgeScope[]): Pu
   const skippedProjects: string[] = []
   for (const p of candidates) {
     const remaining = ids(db, 'SELECT id FROM tasks WHERE project_id = ?', p).filter((t) => !purgedTasks.has(t))
-    ;(remaining.length ? skippedProjects : projects).push(p)
+    // workflow template เก็บประวัติการเผยแพร่ไว้เป็นหลักฐาน: project ที่มี template จึงไม่ถูก purge
+    const keep = remaining.length > 0 || ids(db, 'SELECT id FROM workflow_templates WHERE project_id = ? LIMIT 1', p).length > 0
+    ;(keep ? skippedProjects : projects).push(p)
   }
   const activityEvents = has('activity') ? (db.prepare('SELECT count(*) AS n FROM activity_events WHERE created_at < ?').get(cutoff) as { n: number }).n : 0
   const body = { cutoff, scopes: [...scopes].sort(), revisions, tasks, documents, projects, skippedProjects, activityEvents }
@@ -60,7 +62,7 @@ export function describePlan(plan: PurgePlan): string {
     `  document revisions (superseded): ${plan.revisions.length}`,
     `  archived tasks (with their comments, labels and links): ${plan.tasks.length}`,
     `  archived documents (with all revisions and links): ${plan.documents.length}`,
-    `  archived projects: ${plan.projects.length}${plan.skippedProjects.length ? ` (skipped ${plan.skippedProjects.length} that still contain tasks)` : ''}`,
+    `  archived projects: ${plan.projects.length}${plan.skippedProjects.length ? ` (skipped ${plan.skippedProjects.length} that still contain tasks or workflow templates)` : ''}`,
     `  activity events: ${plan.activityEvents}`,
     '',
     'The Untitled system project and current document revisions are never purged.',
