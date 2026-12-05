@@ -5,6 +5,8 @@ import type { Project } from '../../shared/contracts'
 import type { SpecBinding, SpecBindingView } from '../../shared/product-spec'
 import { client } from '../api'
 import { ActorBadge } from '../components/ui'
+import { isDesktop } from '../platform'
+import { LocalCheckout } from './LocalCheckout'
 import { Markdown } from '../components/Markdown'
 import { errorText } from '../tasks/TaskDetail'
 import { Badge, Banner, Button, Checkbox, ConfirmDialog, EmptyState, FieldMessage, SelectField, Skeleton, TextField } from '../ui'
@@ -195,6 +197,7 @@ export function ProjectSpec({ project }: { project: Project }) {
         </div>
       )}
       {editing ? <ConnectForm project={project} view={v} onDone={() => setEditing(false)} /> : <SpecReader key={`${b.gitlabProject}|${b.specPath}|${b.defaultBranch}`} project={project} binding={b} />}
+      {isDesktop && <LocalCheckout project={project} />}
       <ConfirmDialog
         open={confirming}
         onOpenChange={setConfirming}

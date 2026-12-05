@@ -1,9 +1,9 @@
 import type { FastifyInstance } from 'fastify'
 import * as z from 'zod'
 import { idSchema } from '../../shared/contracts'
-import { linkSpecMergeRequestInput, listSpecFilesInput, readSpecFileInput, setSpecBindingInput } from '../../shared/product-spec'
+import { linkSpecMergeRequestInput, listSpecFilesInput, readSpecFileInput, setSpecBindingInput, specBranchInput } from '../../shared/product-spec'
 import type { AppContext } from '../context'
-import { getSpecBinding, listSpecFiles, readSpecFile, removeSpecBinding, setSpecBinding } from '../domain/product-spec'
+import { getSpecBinding, listSpecFiles, readSpecFile, removeSpecBinding, setSpecBinding, specBranchStatus } from '../domain/product-spec'
 import { checkSpecSnapshot, getSpecDiff, linkSpecMergeRequest, listSpecSnapshots } from '../domain/spec-snapshots'
 import { requireAuth } from './auth'
 import { parse } from './validate'
@@ -17,6 +17,8 @@ export function registerSpecRoutes(app: FastifyInstance, ctx: AppContext): void 
   app.delete('/projects/:id/spec-binding', async (req) => removeSpecBinding(ctx, requireAuth(req), parse(idParam, req.params).id))
   app.get('/projects/:id/spec/files', async (req) => listSpecFiles(ctx, requireAuth(req), parse(idParam, req.params).id, parse(listSpecFilesInput, req.query)))
   app.get('/projects/:id/spec/file', async (req) => ({ file: await readSpecFile(ctx, requireAuth(req), parse(idParam, req.params).id, parse(readSpecFileInput, req.query)) }))
+  // capability `checkout-status`: Desktop asks about a branch name only
+  app.get('/projects/:id/spec/branch', async (req) => ({ branch: await specBranchStatus(ctx, requireAuth(req), parse(idParam, req.params).id, parse(specBranchInput, req.query)) }))
 
   // ---- Draft MR ↔ spec revision (capability `spec-merge-requests`) ----
   const snapshotParams = z.object({ id: idSchema, snapshotId: idSchema })

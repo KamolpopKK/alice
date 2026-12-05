@@ -2,6 +2,7 @@
 //! request; the WebView renders the shared React UI and talks to it through a few commands.
 
 pub mod api;
+pub mod checkout;
 pub mod commands;
 pub mod core;
 pub mod credentials;
@@ -171,6 +172,9 @@ pub fn run() {
             commands::integration_unassign,
             commands::editor_dirty_set,
             commands::editor_leave_reply,
+            commands::checkout_bind,
+            commands::checkout_unbind,
+            commands::checkout_status,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Alice Desktop")

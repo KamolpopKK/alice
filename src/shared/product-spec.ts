@@ -82,6 +82,20 @@ export interface SpecFileContent {
   content: string
 }
 
+/** A branch name, as Desktop reads it from a local checkout. */
+export const specBranchInput = z.object({ branch: specRefSchema }).strict()
+
+/**
+ * A branch of the spec repository as GitLab reports it now (capability `checkout-status`): its head
+ * commit (null when GitLab has no such branch) and its open merge requests from this project.
+ */
+export interface SpecBranchStatus {
+  gitlabProject: string
+  branch: string
+  headSha: string | null
+  mergeRequests: SpecMergeRequestRef[]
+}
+
 // ---- Draft MR ↔ spec revision (capability `spec-merge-requests`) ----
 
 export const linkSpecMergeRequestInput = z.object({ mergeRequestIid: z.coerce.number().int().min(1).max(1_000_000_000) }).strict()
