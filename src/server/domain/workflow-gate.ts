@@ -8,6 +8,7 @@ import type { DB } from '../db/database'
 import { newId } from '../ids'
 import { mutate, type Mutation } from './activity'
 import type { Actor } from './actors'
+import { openSpecSource } from './product-spec'
 import { checkSpecSnapshot } from './spec-snapshots'
 import { actorCols, actorRefFrom } from './sql'
 import { applyTaskPatch, requireTaskRow } from './tasks'
@@ -177,6 +178,8 @@ function toDecision(r: Record<string, unknown>): WorkflowStepDecision {
     snapshotId: (r.snapshot_id as string | null) ?? null,
     headSha: (r.head_sha as string | null) ?? null,
     note: (r.note as string | null) ?? null,
+    evidenceCommitSha: (r.evidence_commit_sha as string | null) ?? null,
+    specUnchangedReason: (r.spec_unchanged_reason as string | null) ?? null,
     decidedBy: actorRefFrom(r, 'decided_by')!,
     decidedAt: r.decided_at as string,
   }
@@ -228,10 +231,29 @@ export async function decideWorkflowStep(
   // ด่านสเปก: อนุมัติได้เฉพาะ revision ล่าสุดที่ GitLab ยืนยันว่ายังตรงกัน
   let snapshotId: string | null = null
   let headSha: string | null = null
+  let evidenceCommitSha: string | null = null
+  let specUnchangedReason: string | null = null
   const bound = ctx.db.prepare('SELECT 1 FROM project_spec_bindings WHERE project_id = ?').get(run.projectId) !== undefined
-  if (bound && kind === 'approved') {
-    const latest = latestSnapshot(ctx.db, runId)
-    if (!latest) throw new AliceError('INVALID_STATE', 'Link the merge request that changes the spec before approving')
+  // Verify: ขั้นรีวิวที่มีรีวิวอื่นอยู่ก่อนหน้า ต้องอ้าง code commit ที่ GitLab รู้จักจริง
+  const isVerify = run.steps.slice(0, run.steps.findIndex((n) => n.id === nodeId)).some(isReview)
+  if (kind === 'approved' && isVerify) {
+    if (!input.commitSha) throw new AliceError('VALIDATION_ERROR', `Approving “${node.title}” needs the code commit it verifies (commitSha)`)
+    if (!bound) throw new AliceError('INVALID_STATE', 'Connect the project’s GitLab repository (Product Spec) so Alice can confirm the commit')
+    const source = await openSpecSource(ctx, actor, run.projectId)
+    evidenceCommitSha = await source.gitlab.commitSha(source.gitlabProject, input.commitSha)
+  }
+  const latest = latestSnapshot(ctx.db, runId)
+  const unchangedBefore = ctx.db.prepare(`SELECT 1 FROM workflow_step_decisions WHERE run_id = ? AND decision = 'approved' AND spec_unchanged_reason IS NOT NULL`).get(runId) !== undefined
+  if (bound && kind === 'approved' && input.specUnchanged) {
+    // bugfix/refactor: อ้างสเปกบน branch หลักตามที่เป็นอยู่ พร้อมเหตุผล ไม่ต้องมี MR หรือ diff
+    if (latest) throw new AliceError('INVALID_STATE', 'A merge request is linked to this run; approve its spec revision instead')
+    const source = await openSpecSource(ctx, actor, run.projectId)
+    headSha = await source.gitlab.commitSha(source.gitlabProject, source.defaultBranch)
+    specUnchangedReason = input.specUnchanged.reason
+  } else if (bound && kind === 'approved' && !latest && unchangedBefore) {
+    // สเปกเดิมได้รับการยืนยันแล้วในรอบก่อน: ขั้น Verify ไม่ต้องมี snapshot
+  } else if (bound && kind === 'approved') {
+    if (!latest) throw new AliceError('INVALID_STATE', 'Link the merge request that changes the spec, or approve the spec as it is with a reason, before approving')
     if (input.snapshotId !== latest.id) {
       throw new AliceError('CONFLICT', 'A newer spec revision was linked; reload and review it before approving', { latestSnapshotId: latest.id })
     }
@@ -256,14 +278,14 @@ export async function decideWorkflowStep(
     const id = newId('wfd')
     m.db
       .prepare(
-        `INSERT INTO workflow_step_decisions (id, workspace_id, run_id, node_id, round, decision, snapshot_id, head_sha, note, decided_by, decided_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO workflow_step_decisions (id, workspace_id, run_id, node_id, round, decision, snapshot_id, head_sha, note, evidence_commit_sha, spec_unchanged_reason, decided_by, decided_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, m.workspaceId, runId, nodeId, current.round, kind, snapshotId, headSha, input.note ?? null, actor.id, m.now)
+      .run(id, m.workspaceId, runId, nodeId, current.round, kind, snapshotId, headSha, input.note ?? null, evidenceCommitSha, specUnchangedReason, actor.id, m.now)
     m.record({
       verb: kind === 'approved' ? 'workflow_step.approved' : 'workflow_step.changes_requested',
       resource: { type: 'workflow_run', id: runId },
-      data: { nodeId, title: node.title, round: current.round, snapshotId, headSha, note: input.note ?? null },
+      data: { nodeId, title: node.title, round: current.round, snapshotId, headSha, note: input.note ?? null, commitSha: evidenceCommitSha, specUnchanged: specUnchangedReason !== null },
     })
     const task = current.task_id ? requireTaskRow(m.db, m.workspaceId, current.task_id) : null
     if (task && task.status !== 'done') asWorkflow(() => applyTaskPatch(m, actor, task, { status: 'done' }, 'task.updated', { source: 'workflow', runId, decision: kind }))

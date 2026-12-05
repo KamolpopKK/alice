@@ -50,6 +50,8 @@ const PLAN_VERBS: Record<string, (d: Record<string, unknown>) => string> = {
   'workflow_step.approved': (d) => `approved “${String(d.title)}”${d.note ? ` (${String(d.note)})` : ''}`,
   'workflow_step.changes_requested': (d) => `requested changes on “${String(d.title)}”${d.note ? ` (${String(d.note)})` : ''}`,
   'workflow_run.spec_review_required': (d) => `reopened “${String(d.title)}” because the spec changed after approval`,
+  'workflow_run.merged': (d) => `recorded merge request !${String(d.mergeRequestIid)} as merged`,
+  'workflow_run.live': (d) => `confirmed the work is live (${String(d.note)})`,
   'workflow_run.completed': (d) => `finished the workflow for “${String(d.title)}”`,
   'project.spec_connected': () => 'connected the Product Spec',
   'project.spec_updated': () => 'changed the Product Spec connection',

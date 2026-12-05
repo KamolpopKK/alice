@@ -19,6 +19,7 @@ export interface GitLabMergeRequest {
   sameProject: boolean
   baseSha: string
   headSha: string
+  mergeCommitSha: string | null
 }
 
 export interface GitLabDiff {
@@ -124,6 +125,8 @@ export class GitLabReader {
       source_project_id: number
       target_project_id: number
       sha?: string | null
+      merge_commit_sha?: string | null
+      squash_commit_sha?: string | null
       diff_refs?: { base_sha?: string | null; head_sha?: string | null } | null
     }>(`projects/${encodeURIComponent(project)}/merge_requests/${iid}`)
     const baseSha = mr.diff_refs?.base_sha
@@ -140,6 +143,7 @@ export class GitLabReader {
       sameProject: mr.source_project_id === mr.target_project_id,
       baseSha,
       headSha,
+      mergeCommitSha: mr.merge_commit_sha ?? mr.squash_commit_sha ?? null,
     }
   }
 
