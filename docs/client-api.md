@@ -19,7 +19,7 @@ validation, actor attribution, activity history and live invalidation are identi
   "serverVersion": "0.2.0",
   "publicUrl": "https://alice.example.com",
   "clientApi": { "current": 1, "minimum": 1, "prefix": "/client/v1" },
-  "capabilities": ["projects", "tasks", "documents", "comments", "relationships", "activity", "search", "admin", "idempotency", "events.resume", "device-auth", "client-sessions", "task-pads", "saved-views", "project-planning", "approvals", "workflow-templates"],
+  "capabilities": ["projects", "tasks", "documents", "comments", "relationships", "activity", "search", "admin", "idempotency", "events.resume", "device-auth", "client-sessions", "task-pads", "saved-views", "project-planning", "approvals", "workflow-templates", "workflow-runs"],
   "events": { "retentionHours": 24, "maxReplay": 1000 }
 }
 ```
@@ -71,6 +71,7 @@ All routes are below `/client/v1`. Bodies and queries use the shared zod schemas
 | Task Pads (owner only) | See [Task Pads](#task-pads) |
 | Saved views (owner only) | `GET/POST /saved-views`, `DELETE /saved-views/:id`; see [Saved views](#saved-views) |
 | Workflow templates | `GET/POST /projects/:id/workflow-templates`, `GET /workflow-templates/:id`, `PUT /workflow-templates/:id/draft`, `POST /workflow-templates/:id/publish`, `GET /workflow-templates/:id/versions/:version`, `PUT /workflow-templates/:id/publishers`; see [Workflow templates](#workflow-templates) |
+| Workflow runs | `GET/POST /workflow-templates/:id/runs`, `GET /workflow-runs/:id`, `GET /tasks/:id/workflow`; see [Workflow runs](#workflow-runs) |
 
 Lists use keyset pagination: `{ items, nextCursor }`. Pass `cursor=<nextCursor>` until it is `null`. `limit`
 is between 1 and 200. Resource ids are opaque server-generated strings; client-supplied ids are never accepted.
@@ -235,6 +236,39 @@ published. These routes exist only under `/client/v1`.
 Only people create, edit and publish templates. Every change is recorded in activity on the template
 (`workflow_template.created`, `workflow_template.draft_saved`, `workflow_template.published`,
 `workflow_template.publishers_changed`), and clients refetch on `workflow_template` events.
+
+## Workflow runs
+
+Capability `workflow-runs`. A run takes one task (the work, for example a feature) through one published
+version of a workflow template. These routes exist only under `/client/v1`.
+
+- **Starting.** `POST /workflow-templates/:id/runs` takes `{ taskId, version? }`.
+  - Without `version`, the latest published version is used. A template with no published version answers
+    `INVALID_STATE`; an unknown version answers `NOT_FOUND`.
+  - The task must be in the template's project (`VALIDATION_ERROR` otherwise), active and not done or
+    canceled (`INVALID_STATE`).
+  - A task has at most one run, and a step's task cannot start a run of its own (`INVALID_STATE`).
+  - Starting the same task on the same version again answers `200 { run, created: false }` with the run it
+    already has, so a retry never opens a step twice. A new run answers `201 { run, created: true }`.
+  - Only people start runs.
+- **Pinned version.** A run keeps the version it started on. Publishing a new version, or editing the
+  draft, never changes a run that already started; `run.graph` is that version's graph.
+- **Steps.** `run.steps` lists the steps in main-path order. Starting a run opens the first step: its task is
+  created as a subtask of the run's task, in the same project, assigned as the version says (when that person
+  or agent is still active), with the skill and the evidence to attach in its description. Every later step is
+  `locked`, with `lockedReason` naming the step it waits for. Each step shows its `assignee`, `approvers`,
+  `skill`, `evidence`, `nextNodeId` and `requestChangesTo`, and `task` once it has opened. Step statuses are
+  `locked`, `ready`, `in_progress`, `waiting_for_review` and `done`; `round` counts how many times the step
+  has opened.
+- **Reading.** `GET /workflow-runs/:id` returns one run and `GET /workflow-templates/:id/runs` the runs of a
+  template, newest first. `GET /tasks/:id/workflow` answers `{ workflow: { run, role, nodeId } }` when the task
+  is the run's task (`role: "feature"`) or a step's task (`role: "step"`), and `{ workflow: null }` otherwise.
+- **Activity.** Starting records `workflow.started` on the run's task, and the step's task records
+  `task.created` with `data.source = "workflow"`, `data.runId` and `data.nodeId`. Clients refetch on
+  `workflow_run` and `task` events.
+
+Tasks that are not part of a run behave exactly as before. Archived tasks that belong to a run are kept by
+`purge`.
 
 ## Saved views
 

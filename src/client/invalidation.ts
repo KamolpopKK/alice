@@ -3,7 +3,7 @@ import type { ClientEvent } from '../shared/contracts'
 /** Collection views to refetch when a resource of a kind changes (query-key prefixes). */
 const LIST_KEYS: Record<string, string[][]> = {
   // task ที่อยู่ใน Pad แสดงข้อมูลจริงของ task จึงต้อง refetch block ด้วย
-  task: [['tasks'], ['board'], ['pad-blocks'], ['pad-search'], ['pad-task-search']],
+  task: [['tasks'], ['board'], ['pad-blocks'], ['pad-search'], ['pad-task-search'], ['task-workflow'], ['workflow_run']],
   project: [['projects'], ['board'], ['knowledge-topics'], ['knowledge-members'], ['document-topics']],
   document: [['documents'], ['knowledge-members'], ['document-topics'], ['document-backlinks'], ['document-relations'], ['document-preview']],
   comment: [['tasks']],
@@ -15,6 +15,7 @@ const LIST_KEYS: Record<string, string[][]> = {
   saved_view: [['saved-views']],
   approval: [['approvals']],
   workflow_template: [['workflow-templates']],
+  workflow_run: [['workflow-runs'], ['task-workflow']],
 }
 
 /**

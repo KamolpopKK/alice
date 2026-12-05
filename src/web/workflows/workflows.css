@@ -211,3 +211,29 @@
   display: inline-flex;
   gap: 2px;
 }
+
+.wf-node-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--ui-text-xs);
+  color: var(--ui-text-muted);
+}
+.wf-node.is-readonly {
+  cursor: pointer;
+}
+.wf-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--ui-space-2);
+}
+.wf-run-steps {
+  margin: 0;
+  padding-left: var(--ui-space-5);
+  display: grid;
+  gap: var(--ui-space-1);
+}
+.wf-run-steps li[aria-current='step'] {
+  font-weight: 600;
+}

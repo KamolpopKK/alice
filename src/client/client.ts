@@ -6,7 +6,7 @@ import type { KnowledgeTopic, KnowledgeTopicResult, TopicMutationInput, createKn
 import * as z from 'zod'
 import type { AuthenticationResponseJSON, PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON, RegistrationResponseJSON } from '@simplewebauthn/browser'
 import type { SavedView, createSavedViewInput } from '../shared/saved-views'
-import type { WorkflowTemplate, WorkflowTemplateSummary, WorkflowVersion, createWorkflowTemplateInput, saveWorkflowDraftInput } from '../shared/workflows'
+import type { TaskWorkflow, WorkflowRun, WorkflowTemplate, WorkflowTemplateSummary, WorkflowVersion, createWorkflowTemplateInput, saveWorkflowDraftInput, startWorkflowRunInput } from '../shared/workflows'
 import type {
   ActivityEvent,
   AccessRequest,
@@ -391,6 +391,16 @@ export class AliceClient {
     /** Owner only. */
     setPublishers: (id: string, actorIds: string[]) =>
       this.call<{ template: WorkflowTemplate }>('PUT', `/workflow-templates/${enc(id)}/publishers`, { body: { actorIds } }).then((r) => r.template),
+  }
+
+  /** Workflow runs (capability `workflow-runs`): work following one pinned published version. */
+  readonly workflowRuns = {
+    list: (templateId: string) => this.get<{ items: WorkflowRun[] }>(`/workflow-templates/${enc(templateId)}/runs`).then((r) => r.items),
+    /** Safe to retry: starting the same task on the same version returns its run (`created: false`). */
+    start: (templateId: string, input: In<typeof startWorkflowRunInput>) =>
+      this.call<{ run: WorkflowRun; created: boolean }>('POST', `/workflow-templates/${enc(templateId)}/runs`, { body: input }),
+    get: (id: string) => this.get<{ run: WorkflowRun }>(`/workflow-runs/${enc(id)}`).then((r) => r.run),
+    forTask: (taskId: string) => this.get<{ workflow: TaskWorkflow | null }>(`/tasks/${enc(taskId)}/workflow`).then((r) => r.workflow),
   }
 
   /** Saved Tasks views (capability `saved-views`); private to the signed-in human. */

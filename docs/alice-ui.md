@@ -101,6 +101,10 @@ These compositions are shared so that every area behaves the same way.
   (`workflowGraphIssues`). Problems are listed above the canvas, and the nodes and connections they
   name are marked with "Fix" and a dashed outline, not by colour alone. Saving sends the draft revision
   it started from; Publish needs a saved draft without problems and asks for confirmation.
+- **Run View** (`src/web/workflows/runs.tsx`, `/workflow-runs/:runId`). The same canvas, read-only, with
+  each step's status on its node, a details panel for the chosen step (who, approvers, skill, evidence,
+  task, where work goes next) and a table of steps with what each waits for. Task Detail has a Workflow
+  section that starts a run from a published template or links to the run the task belongs to.
 - **Settings** (`src/web/settings/`). Categories show as a list beside the detail, or as list then
   detail with Back on narrow screens. A category appears only where it applies: Devices & Sessions on
   Remote, Workspaces in Desktop, Administration for Remote owners. The server still checks every

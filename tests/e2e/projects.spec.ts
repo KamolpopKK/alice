@@ -103,3 +103,51 @@ test('owner builds and publishes a workflow template on the canvas and by keyboa
   expect(saved.graph.edges.filter((e) => e.kind === 'request_changes')).toHaveLength(1)
   expect(saved.graph.nodes.find((n) => n.title === 'Write spec')!.position.y).toBeGreaterThan(50)
 })
+
+test('a task follows a published workflow and its run shows the current and locked steps', async ({ app, owner, page }) => {
+  const V1 = '/client/v1'
+  const project = (await owner.post<{ project: { id: string } }>(`${V1}/projects`, { name: 'Payments' })).body.project
+  const template = (await owner.post<{ template: { id: string } }>(`${V1}/projects/${project.id}/workflow-templates`, { name: 'Feature delivery' })).body.template
+  const base = { position: { x: 0, y: 0 }, assigneeId: null, skill: null, evidence: [], approverIds: [] }
+  await owner.put(`${V1}/workflow-templates/${template.id}/draft`, {
+    baseRevision: 1,
+    graph: {
+      nodes: [
+        { ...base, id: 'start', kind: 'start', title: 'Start' },
+        { ...base, id: 'spec', kind: 'step', title: 'Write the spec', evidence: ['Spec diff'], position: { x: 240, y: 0 } },
+        { ...base, id: 'build', kind: 'step', title: 'Implement', position: { x: 480, y: 0 } },
+        { ...base, id: 'end', kind: 'end', title: 'End', position: { x: 720, y: 0 } },
+      ],
+      edges: [
+        { from: 'start', to: 'spec', kind: 'next' },
+        { from: 'spec', to: 'build', kind: 'next' },
+        { from: 'build', to: 'end', kind: 'next' },
+      ],
+    },
+  })
+  await owner.post(`${V1}/workflow-templates/${template.id}/publish`, { draftRevision: 2 })
+  const task = (await owner.post<{ task: { id: string } }>(`${V1}/tasks`, { title: 'Refunds', projectId: project.id, status: 'ready' })).body.task
+
+  await signIn(page, app)
+  await page.goto(`${app.url}/tasks/${task.id}`)
+  const section = page.getByRole('region', { name: 'Workflow' })
+  await expect(section.getByLabel('Follow a workflow')).toHaveValue(template.id)
+  await section.getByRole('button', { name: 'Start workflow' }).click()
+  await expect(section.getByText('Follows')).toBeVisible()
+  await expect(section.getByRole('listitem')).toHaveText([/Write the spec\s*Ready/, /Implement\s*Locked/])
+
+  await section.getByRole('link', { name: 'Feature delivery' }).click()
+  await expect(page.getByRole('heading', { name: 'Feature delivery for “Refunds”' })).toBeVisible()
+  await expect(page.getByText('Now at “Write the spec” (ready)')).toBeVisible()
+  const steps = page.getByRole('table', { name: 'Steps of this run' })
+  await expect(steps.getByRole('row', { name: /Implement/ })).toContainText('Waiting for “Write the spec” to finish')
+  await steps.getByRole('button', { name: 'Implement' }).click()
+  const details = page.getByRole('complementary', { name: 'Step details' })
+  await expect(details.getByRole('heading', { name: 'Implement' })).toBeVisible()
+  await expect(details).toContainText('Opens when the step before it is done')
+  await page.getByRole('region', { name: 'Workflow run' }).getByRole('button', { name: 'Step: Write the spec' }).click()
+  await expect(details).toContainText('Spec diff')
+  await details.getByRole('link', { name: 'Write the spec' }).click()
+  await expect(page.getByRole('heading', { name: 'Write the spec', level: 1 })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Workflow' })).toContainText('Step “Write the spec” of Feature delivery for Refunds')
+})

@@ -250,3 +250,73 @@ export interface WorkflowTemplate extends WorkflowTemplateSummary {
   canPublish: boolean
   versions: WorkflowVersionSummary[]
 }
+
+// ---------- runs ----------
+
+/*
+ * A run is one piece of work (the feature task) going through one published version. The version is
+ * pinned when the run starts: later versions never change a run that already started. Each step of the
+ * pinned graph has one step record; its task is created when the step opens, at most once per run + step.
+ */
+
+export const WORKFLOW_RUN_STATUSES = ['active', 'done', 'canceled'] as const
+export type WorkflowRunStatus = (typeof WORKFLOW_RUN_STATUSES)[number]
+
+export const WORKFLOW_STEP_STATUSES = ['locked', 'ready', 'in_progress', 'waiting_for_review', 'done'] as const
+export type WorkflowStepStatus = (typeof WORKFLOW_STEP_STATUSES)[number]
+
+/** Starts a run for an existing task. Without `version`, the latest published version is used. */
+export const startWorkflowRunInput = z.object({ taskId: z.string().trim().min(1).max(64), version: z.number().int().min(1).optional() }).strict()
+
+export interface WorkflowRunTaskRef {
+  id: string
+  title: string
+  status: string
+  assignee: ActorRef | null
+}
+
+export interface WorkflowRunStep {
+  nodeId: string
+  title: string
+  status: WorkflowStepStatus
+  /** How many times the step was opened; grows when a reviewer requests changes. */
+  round: number
+  /** The step's task, once the step has opened. */
+  task: WorkflowRunTaskRef | null
+  /** Who the pinned version says does the step. */
+  assignee: ActorRef | null
+  approvers: ActorRef[]
+  skill: string | null
+  evidence: string[]
+  /** The step work moves to when this one is done (null before End). */
+  nextNodeId: string | null
+  /** Where request changes sends work back to, if anywhere. */
+  requestChangesTo: string | null
+  /** Why a locked step cannot start yet. */
+  lockedReason: string | null
+}
+
+export interface WorkflowRun {
+  id: string
+  projectId: string
+  status: WorkflowRunStatus
+  template: { id: string; name: string }
+  /** The published version this run follows; it never changes after the run starts. */
+  version: { id: string; version: number; name: string }
+  task: WorkflowRunTaskRef
+  currentNodeId: string | null
+  /** The pinned version's graph, for drawing the run. */
+  graph: WorkflowGraph
+  /** Steps in main-path order. */
+  steps: WorkflowRunStep[]
+  startedAt: string
+  startedBy: ActorRef | null
+  updatedAt: string
+}
+
+/** How a task takes part in a run: the work the run is for, or the task of one step. */
+export interface TaskWorkflow {
+  run: WorkflowRun
+  role: 'feature' | 'step'
+  nodeId: string | null
+}

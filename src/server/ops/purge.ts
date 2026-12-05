@@ -38,7 +38,16 @@ export function planPurge(db: DB, cutoffInput: string, scopes: PurgeScope[]): Pu
   const revisions = has('revisions')
     ? ids(db, `SELECT r.id FROM document_revisions r JOIN documents d ON d.id = r.document_id WHERE r.created_at < ? AND r.number < d.revision ORDER BY r.document_id, r.number`, cutoff)
     : []
-  const tasks = has('archived') ? ids(db, 'SELECT id FROM tasks WHERE archived_at IS NOT NULL AND archived_at < ? ORDER BY id', cutoff) : []
+  // task ที่อยู่ใน workflow run เป็นหลักฐานของ run: ไม่ purge
+  const tasks = has('archived')
+    ? ids(
+        db,
+        `SELECT id FROM tasks WHERE archived_at IS NOT NULL AND archived_at < ?
+           AND id NOT IN (SELECT task_id FROM workflow_runs) AND id NOT IN (SELECT task_id FROM workflow_run_steps WHERE task_id IS NOT NULL)
+         ORDER BY id`,
+        cutoff,
+      )
+    : []
   const documents = has('archived') ? ids(db, 'SELECT id FROM documents WHERE archived_at IS NOT NULL AND archived_at < ? ORDER BY id', cutoff) : []
   const candidates = has('archived') ? ids(db, 'SELECT id FROM projects WHERE system_key IS NULL AND archived_at IS NOT NULL AND archived_at < ? ORDER BY id', cutoff) : []
   const purgedTasks = new Set(tasks)

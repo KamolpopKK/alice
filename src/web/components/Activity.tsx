@@ -45,6 +45,7 @@ const PLAN_VERBS: Record<string, (d: Record<string, unknown>) => string> = {
   'workflow_template.draft_saved': (d) => `edited the draft of workflow template “${String(d.name)}”`,
   'workflow_template.published': (d) => `published version ${String(d.version)} of workflow template “${String(d.name)}”`,
   'workflow_template.publishers_changed': () => 'changed who can publish a workflow template',
+  'workflow.started': (d) => `started workflow “${String(d.templateName)}” (version ${String(d.version)})`,
 }
 
 export function describeActivity(event: ActivityEvent): string {

@@ -358,9 +358,9 @@ alice-server purge --before 2025-01-01 --revisions --archived --activity --execu
 
 - `--revisions`: superseded document revisions created before the cutoff (current revision kept).
 - `--archived`: tasks, documents and empty projects archived before the cutoff, with their comments
-  and links. Archived projects that still contain tasks or workflow templates are skipped. Task blocks
-  in Task Pads that point at a purged task are removed, and Pad defaults that point at a purged project
-  are cleared.
+  and links. Archived tasks that belong to a workflow run, and archived projects that still contain tasks
+  or workflow templates, are skipped. Task blocks in Task Pads that point at a purged task are removed,
+  and Pad defaults that point at a purged project are cleared.
 - `--activity`: activity events before the cutoff.
 
 The confirmation code is a hash of the plan; if anything changed since the dry run, execution is
