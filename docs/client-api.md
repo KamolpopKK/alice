@@ -19,7 +19,7 @@ validation, actor attribution, activity history and live invalidation are identi
   "serverVersion": "0.2.0",
   "publicUrl": "https://alice.example.com",
   "clientApi": { "current": 1, "minimum": 1, "prefix": "/client/v1" },
-  "capabilities": ["projects", "tasks", "documents", "comments", "relationships", "activity", "search", "admin", "idempotency", "events.resume", "device-auth", "client-sessions", "task-pads", "saved-views", "project-planning", "approvals", "workflow-templates", "workflow-runs", "product-spec", "spec-merge-requests", "spec-gate", "workflow-delivery"],
+  "capabilities": ["projects", "tasks", "documents", "comments", "relationships", "activity", "search", "admin", "idempotency", "events.resume", "device-auth", "client-sessions", "task-pads", "saved-views", "project-planning", "approvals", "workflow-templates", "workflow-runs", "product-spec", "spec-merge-requests", "spec-gate", "workflow-delivery", "checkout-status"],
   "events": { "retentionHours": 24, "maxReplay": 1000 }
 }
 ```
@@ -75,6 +75,7 @@ All routes are below `/client/v1`. Bodies and queries use the shared zod schemas
 | Product Spec | `GET/PUT/DELETE /projects/:id/spec-binding`, `GET /projects/:id/spec/files`, `GET /projects/:id/spec/file`; see [Product Spec](#product-spec) |
 | Spec Gate | `POST /workflow-runs/:id/steps/:nodeId/decision`; see [Spec Gate](#spec-gate) |
 | Workflow delivery | `POST /workflow-runs/:id/merged`, `POST /workflow-runs/:id/live`; see [Verify and delivery](#verify-and-delivery) |
+| Checkout status | `GET /projects/:id/spec/branch?branch=…`; see [Checkout status](#checkout-status) |
 | Spec merge requests | `GET/POST /workflow-runs/:id/spec-snapshots`, `GET /workflow-runs/:id/spec-snapshots/:snapshotId/diff`, `GET …/check`; see [Spec merge requests](#spec-merge-requests) |
 
 Lists use keyset pagination: `{ items, nextCursor }`. Pass `cursor=<nextCursor>` until it is `null`. `limit`
@@ -309,6 +310,25 @@ backups or logs.
 - **Activity.** `project.spec_connected`, `project.spec_updated` and `project.spec_disconnected` on the
   project, with the GitLab project, folder, branch, credential name and reader changes. Clients refetch on
   `project` events.
+
+## Checkout status
+
+Capability `checkout-status`. Alice Desktop shows the state of a person's local checkout of the spec
+repository ([Desktop](desktop.md#spec-checkout-on-this-mac)). Git runs on the Mac; the server answers only
+what GitLab says about one branch, read with the project's read-only credential.
+
+`GET /projects/:id/spec/branch?branch=feature/refund` (spec readers only) →
+
+```json
+{ "branch": { "gitlabProject": "acme/checkout", "branch": "feature/refund", "headSha": "…", "mergeRequests": [
+  { "iid": 4, "title": "Refund spec", "webUrl": "https://…/merge_requests/4", "draft": true, "state": "opened",
+    "sourceBranch": "feature/refund", "targetBranch": "main" } ] } }
+```
+
+- `headSha` is null when GitLab has no such branch. `mergeRequests` lists open merge requests from that
+  branch of the same project, newest first; merge requests from forks are left out.
+- The request carries a branch name only, never a path or file. Invalid names answer `VALIDATION_ERROR`,
+  non-readers `FORBIDDEN`, GitLab problems `UPSTREAM_UNAVAILABLE`.
 
 ## Spec merge requests
 

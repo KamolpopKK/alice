@@ -335,3 +335,23 @@ pub fn editor_leave_reply(app: tauri::AppHandle, window: tauri::Window, guard: S
     }
     Ok(())
 }
+
+// ---------- Local checkout of a project's spec repository ----------
+
+/// Binds a folder on this Mac to a project. The path stays on this machine.
+#[tauri::command]
+pub fn checkout_bind(core: CoreState<'_>, profile: String, project_id: String, folder: String) -> Result<crate::checkout::CheckoutBinding> {
+    core.checkout_bind(&profile, &project_id, &folder)
+}
+
+#[tauri::command]
+pub fn checkout_unbind(core: CoreState<'_>, profile: String, project_id: String) -> Result<bool> {
+    core.checkout_unbind(&profile, &project_id)
+}
+
+/// Reads the bound checkout with fixed Git commands (no shell); None when no folder is bound.
+#[tauri::command]
+pub async fn checkout_status(core: CoreState<'_>, profile: String, project_id: String) -> Result<Option<crate::checkout::CheckoutStatus>> {
+    let core = Arc::clone(&core);
+    core.checkout_status(&profile, &project_id).await
+}

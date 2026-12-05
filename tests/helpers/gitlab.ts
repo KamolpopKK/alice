@@ -75,6 +75,29 @@ export async function startFakeGitLab(options: FakeGitLabOptions): Promise<FakeG
       const sha = commitFor(decodeURIComponent(rest[2]))
       return sha ? send(200, { id: sha }) : send(404, { message: '404 Commit Not Found' })
     }
+    if (rest[0] === 'repository' && rest[1] === 'branches' && rest[2]) {
+      const name = decodeURIComponent(rest[2])
+      return name in refs ? send(200, { name, commit: { id: refs[name] } }) : send(404, { message: '404 Branch Not Found' })
+    }
+    if (rest[0] === 'merge_requests' && !rest[1]) {
+      const source = url.searchParams.get('source_branch')
+      const state = url.searchParams.get('state')
+      const items = Object.entries(options.mergeRequests?.[project] ?? {})
+        .filter(([, mr]) => (!source || mr.sourceBranch === source) && (!state || (mr.state ?? 'opened') === state))
+        .map(([iid, mr]) => ({
+          iid: Number(iid),
+          title: mr.title,
+          state: mr.state ?? 'opened',
+          draft: mr.draft ?? true,
+          web_url: `https://gitlab.example.test/${project}/-/merge_requests/${iid}`,
+          source_branch: mr.sourceBranch,
+          target_branch: mr.targetBranch,
+          source_project_id: mr.sameProject === false ? 99 : 7,
+          target_project_id: 7,
+        }))
+        .reverse()
+      return send(200, items)
+    }
     if (rest[0] === 'merge_requests' && rest[1]) {
       const mr = options.mergeRequests?.[project]?.[Number(rest[1])]
       if (!mr) return send(404, { message: '404 Not found' })

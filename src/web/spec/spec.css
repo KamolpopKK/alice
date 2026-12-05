@@ -76,3 +76,28 @@
 .spec-snapshot > button {
   justify-self: start;
 }
+
+/* Desktop: checkout on this Mac */
+.checkout-panel {
+  display: grid;
+  gap: var(--ui-space-3);
+  margin-top: var(--ui-space-4);
+}
+.checkout-title {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  margin: 0;
+  font-size: var(--ui-text-md);
+}
+.checkout-status {
+  display: grid;
+  gap: var(--ui-space-2);
+}
+.checkout-facts,
+.checkout-files ul {
+  margin: 0;
+  padding-left: var(--ui-space-5);
+  display: grid;
+  gap: var(--ui-space-1);
+}

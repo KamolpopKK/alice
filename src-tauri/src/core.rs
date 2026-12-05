@@ -87,6 +87,8 @@ pub struct Core {
     local_conns: tokio::sync::Mutex<HashMap<String, LocalConnection>>,
     /// Keeps the active Local daemon alive while Desktop shows it.
     presence: Mutex<Option<(String, tokio::task::AbortHandle)>>,
+    /// Folders on this Mac bound to projects (never sent to the server).
+    pub checkouts: crate::checkout::CheckoutStore,
 }
 
 const IDEMPOTENCY_HEADER: &str = "idempotency-key";
@@ -97,7 +99,6 @@ impl Core {
         let local = LocalRuntime::detect(&config_dir);
         let device_name = gethostname::gethostname().to_string_lossy().chars().take(120).collect::<String>();
         Ok(Self {
-            config_dir,
             profiles: Mutex::new(profiles),
             store,
             http: http_client(),
@@ -113,6 +114,8 @@ impl Core {
             local,
             local_conns: tokio::sync::Mutex::new(HashMap::new()),
             presence: Mutex::new(None),
+            checkouts: crate::checkout::CheckoutStore::load(&config_dir),
+            config_dir,
         })
     }
 
@@ -743,6 +746,52 @@ impl Core {
     pub async fn anonymous(&self, p: &Profile, path: &str) -> Result<Value> {
         let res = ServerClient { http: &self.http, origin: &p.server }.send("GET", path, &[], None, None, &[]).await?;
         if (200..300).contains(&res.status) { Ok(res.data) } else { Err(server_error(&res)) }
+    }
+}
+
+impl Core {
+    fn require_active(&self, profile: &str) -> Result<()> {
+        if self.active_profile()?.name == profile {
+            Ok(())
+        } else {
+            Err(NativeError::new("PROFILE_CHANGED", "The active profile changed; nothing was done"))
+        }
+    }
+
+    /// Binds a folder on this Mac to a project of the active profile.
+    pub fn checkout_bind(&self, profile: &str, project_id: &str, folder: &str) -> Result<crate::checkout::CheckoutBinding> {
+        self.require_active(profile)?;
+        self.checkouts.bind(profile, project_id, folder)
+    }
+
+    pub fn checkout_unbind(&self, profile: &str, project_id: &str) -> Result<bool> {
+        self.require_active(profile)?;
+        self.checkouts.unbind(profile, project_id)
+    }
+
+    /// The bound checkout's state from Git, with GitLab's branch head and merge requests from the server.
+    /// The server receives the branch name only.
+    pub async fn checkout_status(&self, profile: &str, project_id: &str) -> Result<Option<crate::checkout::CheckoutStatus>> {
+        use crate::checkout::{combine, inspect, should_ask_server, ServerView, REMOTE_TIMEOUT};
+        self.require_active(profile)?;
+        let Some(binding) = self.checkouts.get(profile, project_id) else { return Ok(None) };
+        let path = binding.path.clone();
+        let local = tokio::task::spawn_blocking(move || inspect(&path, REMOTE_TIMEOUT)).await.map_err(|_| NativeError::new("CHECKOUT_ERROR", "The checkout could not be read"))??;
+        let none = HashMap::new();
+        let base = format!("/projects/{project_id}");
+        let spec_project = match self.api_request(profile, "GET", &format!("{base}/spec-binding"), &[], None, &none).await {
+            Ok(res) if (200..300).contains(&res.status) => res.data["binding"]["gitlabProject"].as_str().map(str::to_string),
+            _ => None,
+        };
+        let branch = match (&local.branch, spec_project.is_some() && should_ask_server(&local)) {
+            (Some(b), true) => Some(match self.api_request(profile, "GET", &format!("{base}/spec/branch"), &[("branch".to_string(), b.clone())], None, &none).await {
+                Ok(res) if (200..300).contains(&res.status) => Ok(res.data["branch"].clone()),
+                Ok(res) => Err(server_error(&res).message),
+                Err(e) => Err(e.message),
+            }),
+            _ => None,
+        };
+        combine(&local, &ServerView { spec_project, branch }).map(Some)
     }
 }
 

@@ -36,6 +36,9 @@ fn main() {
         "integration_unassign",
         "editor_dirty_set",
         "editor_leave_reply",
+        "checkout_bind",
+        "checkout_unbind",
+        "checkout_status",
     ])))
     .expect("failed to run tauri-build");
 }

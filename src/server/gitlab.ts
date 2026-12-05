@@ -147,6 +147,51 @@ export class GitLabReader {
     }
   }
 
+  /** The commit a branch points to now, or null when the branch does not exist on GitLab. */
+  async branchHead(project: string, branch: string): Promise<string | null> {
+    try {
+      const b = await this.json<{ commit?: { id?: string } }>(`projects/${encodeURIComponent(project)}/repository/branches/${encodeURIComponent(branch)}`)
+      const id = b.commit?.id
+      if (typeof id !== 'string' || !/^[0-9a-f]{40,64}$/.test(id)) throw unavailable('GitLab sent a branch without a commit')
+      return id
+    } catch (e) {
+      if (e instanceof AliceError && e.code === 'NOT_FOUND') return null
+      throw e
+    }
+  }
+
+  /** Open merge requests from a branch of this project (forks excluded), newest first. */
+  async openMergeRequestsFrom(project: string, sourceBranch: string): Promise<Omit<GitLabMergeRequest, 'baseSha' | 'headSha' | 'mergeCommitSha'>[]> {
+    const q = new URLSearchParams({ source_branch: sourceBranch, state: 'opened', order_by: 'created_at', sort: 'desc', per_page: '20' })
+    const list = await this.json<unknown>(`projects/${encodeURIComponent(project)}/merge_requests?${q}`)
+    if (!Array.isArray(list)) throw unavailable('GitLab sent a merge request list that could not be read')
+    return (
+      list as Array<{
+        iid: number
+        title: string
+        state: string
+        draft?: boolean
+        work_in_progress?: boolean
+        web_url: string
+        source_branch: string
+        target_branch: string
+        source_project_id: number
+        target_project_id: number
+      }>
+    )
+      .filter((mr) => mr.source_branch === sourceBranch && mr.source_project_id === mr.target_project_id)
+      .map((mr) => ({
+        iid: mr.iid,
+        title: mr.title,
+        state: mr.state,
+        draft: Boolean(mr.draft ?? mr.work_in_progress),
+        webUrl: mr.web_url,
+        sourceBranch: mr.source_branch,
+        targetBranch: mr.target_branch,
+        sameProject: true,
+      }))
+  }
+
   /** The direct diff between two commits. */
   async compare(project: string, from: string, to: string): Promise<GitLabDiff[]> {
     const q = new URLSearchParams({ from, to, straight: 'true' })

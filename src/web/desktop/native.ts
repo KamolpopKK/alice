@@ -95,6 +95,34 @@ export interface ShortcutsView {
   status: { openLast?: ShortcutStatus; newPad?: ShortcutStatus }
 }
 
+/** A folder on this Mac bound to a project; the path never leaves this machine. */
+export interface CheckoutBinding {
+  profile: string
+  projectId: string
+  path: string
+}
+
+export type CheckoutStage = 'uncommitted' | 'unpushed' | 'pushed' | 'merge_request' | 'unverifiable'
+
+/** A bound checkout read from Git, with GitLab's branch head and merge requests through the server. */
+export interface CheckoutStatus {
+  path: string
+  branch: string | null
+  headSha: string | null
+  remote: string | null
+  remoteProject: string | null
+  specProject: string | null
+  stage: CheckoutStage
+  changes: Array<{ path: string; change: 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked' | 'conflicted'; staged: boolean }>
+  changesTotal: number
+  unpushed: number | null
+  behind: number | null
+  remoteHeadSha: string | null
+  remoteSource: 'git' | 'gitlab' | null
+  mergeRequests: Array<{ iid: number; title: string; webUrl: string; draft: boolean; targetBranch: string }>
+  notes: string[]
+}
+
 export const isNativeError = (e: unknown): e is NativeError => typeof e === 'object' && e !== null && 'code' in e && 'message' in e
 
 export const native = {
@@ -142,6 +170,9 @@ export const native = {
   /** Tells the core whether any document has unsaved changes (never the content). */
   editorDirtySet: (dirty: boolean) => invoke<void>('editor_dirty_set', { dirty }),
   /** Answers a held close/quit: discard runs it once, otherwise it is dropped. */
+  checkoutBind: (profile: string, projectId: string, folder: string) => invoke<CheckoutBinding>('checkout_bind', { profile, projectId, folder }),
+  checkoutUnbind: (profile: string, projectId: string) => invoke<boolean>('checkout_unbind', { profile, projectId }),
+  checkoutStatus: (profile: string, projectId: string) => invoke<CheckoutStatus | null>('checkout_status', { profile, projectId }),
   editorLeaveReply: (requestId: string, discard: boolean) => invoke<void>('editor_leave_reply', { input: { requestId, discard } }),
   onEditorLeaveRequested: (fn: (e: { requestId: string; action: 'close' | 'exit' }) => void): Promise<UnlistenFn> =>
     listen<{ requestId: string; action: 'close' | 'exit' }>('alice://editor-leave-requested', (e) => fn(e.payload)),

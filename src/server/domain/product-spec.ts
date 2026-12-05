@@ -1,7 +1,7 @@
 import type * as z from 'zod'
 import type { ActorRef } from '../../shared/contracts'
 import { AliceError } from '../../shared/errors'
-import type { SpecBinding, SpecBindingView, SpecFileContent, SpecTree, listSpecFilesInput, readSpecFileInput, setSpecBindingInput } from '../../shared/product-spec'
+import type { SpecBinding, SpecBindingView, SpecBranchStatus, SpecFileContent, SpecTree, listSpecFilesInput, readSpecFileInput, setSpecBindingInput, specBranchInput } from '../../shared/product-spec'
 import type { AppContext } from '../context'
 import type { DB } from '../db/database'
 import { GitLabReader } from '../gitlab'
@@ -182,4 +182,19 @@ export async function readSpecFile(ctx: AppContext, actor: Actor, projectId: str
   const { row, gitlab, ref, commitSha } = await open(ctx, actor, projectId, input.ref)
   const content = await gitlab.file(row.gitlab_project, commitSha, `${row.spec_path}/${input.path}`)
   return { path: input.path, ref, commitSha, content }
+}
+
+/**
+ * A branch of the spec repository as GitLab reports it now, for Desktop's checkout status: only the
+ * branch name comes in, never a local path or unpublished content.
+ */
+export async function specBranchStatus(ctx: AppContext, actor: Actor, projectId: string, input: z.infer<typeof specBranchInput>): Promise<SpecBranchStatus> {
+  const { gitlabProject, gitlab } = await openSpecSource(ctx, actor, projectId)
+  const [headSha, mrs] = await Promise.all([gitlab.branchHead(gitlabProject, input.branch), gitlab.openMergeRequestsFrom(gitlabProject, input.branch)])
+  return {
+    gitlabProject,
+    branch: input.branch,
+    headSha,
+    mergeRequests: mrs.map((mr) => ({ iid: mr.iid, title: mr.title, webUrl: mr.webUrl, draft: mr.draft, state: mr.state, sourceBranch: mr.sourceBranch, targetBranch: mr.targetBranch })),
+  }
 }

@@ -19,6 +19,7 @@ React UI (WebView)  ──invoke──▶  Rust core (src-tauri)  ──HTTPS─
   - data and links: `api_request`, `events_subscribe`, `events_unsubscribe`, `open_external`, `deeplink_take`;
   - Task Pad capture: `capture_take`, `shortcuts_get`, `shortcuts_set`, `shortcuts_reset`;
   - unsaved documents: `editor_dirty_set`, `editor_leave_reply` (main window only);
+  - spec checkout on this Mac: `checkout_bind`, `checkout_unbind`, `checkout_status`;
   - `app_info`.
 
   None of these return a credential. `api_request` refuses device and refresh endpoints, path tricks, and any
@@ -171,6 +172,29 @@ Switch workspace screen. Only Alice Desktop shows it; the web app is updated wit
 - **Install and restart** appears only for a newer release that the server supports. Updates are signed
   and checked by the native updater; see [desktop-release.md](desktop-release.md) for the rules.
 - If a document has unsaved changes, installing asks first, because the app restarts.
+
+## Spec checkout on this Mac
+
+A project's Spec tab on Desktop has **Checkout on this Mac**: bind your local clone of the spec repository
+by its full path and Alice shows where your work stands. The core reads it with fixed Git commands (no
+shell, no terminal prompts; ssh runs in batch mode). It never commits, pushes, fetches or changes the folder.
+
+| Stage | Means |
+|---|---|
+| Not committed | Files differ from HEAD (listed with their kind and whether they are staged) |
+| Committed, not pushed | HEAD has commits the remote branch lacks, or the branch is not on the remote |
+| Pushed, no merge request | The remote branch is at HEAD and GitLab has no open merge request from it |
+| Merge request open | As above, with the open merge requests from the branch (links to GitLab) |
+| Can't confirm yet | The remote or GitLab could not be checked, or the remote has commits not fetched here |
+
+- **What stays on the Mac.** The binding lives in `checkouts.json` in the app's config directory, per
+  workspace and project. The folder, file names and diffs are never sent to the server.
+- **What the server sees.** Only the branch name, and only when the branch may exist on GitLab:
+  `GET /projects/:id/spec/branch?branch=…` returns GitLab's head commit and open merge requests from that
+  branch, read with the project's read-only credential ([Client API](client-api.md#checkout-status)).
+- **Checking the remote.** `git ls-remote` with this Mac's own Git credentials comes first. When it cannot
+  reach the remote, GitLab's answer through Alice is used only if the checkout's remote is the project's
+  spec repository. A checkout of another repository is refused. Nothing is guessed from branch names.
 
 ## Reading documents
 

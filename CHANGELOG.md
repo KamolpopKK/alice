@@ -4,6 +4,12 @@
 
 ### Added
 
+- **Spec checkout on this Mac.** On Alice Desktop a project's Spec tab can bind a local clone of the spec
+  repository and show whether work is not committed, committed but not pushed, pushed without a merge
+  request, or in an open merge request, with the files and commits behind it. Git runs in the native core
+  with fixed commands; when the remote or GitLab cannot be checked, it says so instead of guessing. The
+  folder and file names stay on the Mac; the server is asked about the branch name only
+  (`GET /projects/:id/spec/branch`, capability `checkout-status`).
 - **Workflow templates in the Client API.** A project can keep workflow templates: a draft graph of steps
   (who does each one, the skill it uses, the evidence it needs and who approves it) and published versions
   that never change. Publishing checks that the graph has one main path from Start to End, reaches every

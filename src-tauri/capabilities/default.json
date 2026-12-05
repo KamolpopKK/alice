@@ -42,6 +42,9 @@
     "allow-integration-set",
     "allow-integration-unassign",
     "allow-editor-dirty-set",
-    "allow-editor-leave-reply"
+    "allow-editor-leave-reply",
+    "allow-checkout-bind",
+    "allow-checkout-unbind",
+    "allow-checkout-status"
   ]
 }
