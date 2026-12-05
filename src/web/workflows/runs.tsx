@@ -9,7 +9,7 @@ import { useMe } from '../auth'
 import { ActorBadge, formatDate } from '../components/ui'
 import { useCapability } from '../hooks'
 import { errorText } from '../tasks/TaskDetail'
-import { Badge, Banner, Button, FieldMessage, Icon, SelectField, Skeleton, Table, TextArea, type Tone } from '../ui'
+import { Badge, Banner, Button, FieldMessage, Icon, SelectField, Skeleton, Table, TextArea, TextField, type Tone } from '../ui'
 import { SpecReview } from '../spec/SpecReview'
 import { Canvas, type Selection } from './Canvas'
 import './workflows.css'
@@ -35,11 +35,20 @@ function ReviewDecision({ run, step }: { run: WorkflowRun; step: WorkflowRunStep
   const me = useMe()
   const qc = useQueryClient()
   const [note, setNote] = useState('')
+  const [commitSha, setCommitSha] = useState('')
+  const [unchanged, setUnchanged] = useState('')
+  const isVerify = run.steps.slice(0, run.steps.findIndex((s) => s.nodeId === step.nodeId)).some((s) => s.approvers.length > 0)
   const bound = useQuery({ queryKey: ['spec-binding', run.projectId], queryFn: () => client.productSpec.binding(run.projectId) })
   const snapshots = useQuery({ queryKey: ['spec-snapshots', run.id], queryFn: () => client.productSpec.snapshots(run.id), enabled: Boolean(bound.data?.canRead) })
   const decide = useMutation({
     mutationFn: (decision: 'approve' | 'request_changes') =>
-      client.workflowRuns.decide(run.id, step.nodeId, { decision, ...(snapshots.data?.[0] ? { snapshotId: snapshots.data[0].id } : {}), ...(note.trim() ? { note: note.trim() } : {}) }),
+      client.workflowRuns.decide(run.id, step.nodeId, {
+        decision,
+        ...(snapshots.data?.[0] ? { snapshotId: snapshots.data[0].id } : {}),
+        ...(note.trim() ? { note: note.trim() } : {}),
+        ...(decision === 'approve' && isVerify && commitSha.trim() ? { commitSha: commitSha.trim() } : {}),
+        ...(decision === 'approve' && !isVerify && unchanged.trim() ? { specUnchanged: { reason: unchanged.trim() } } : {}),
+      }),
     onSuccess: (r) => {
       qc.setQueryData(['workflow_run', run.id], r.run)
       void qc.invalidateQueries({ queryKey: ['spec-snapshots', run.id] })
@@ -55,6 +64,16 @@ function ReviewDecision({ run, step }: { run: WorkflowRun; step: WorkflowRunStep
         <p className="resource-meta">
           Approves the spec at merge request !{snapshots.data[0].mergeRequest.iid}, head {snapshots.data[0].headSha.slice(0, 12)}. Alice checks it with GitLab first.
         </p>
+      )}
+      {isVerify && <TextField label="Code commit verified" hint="The commit SHA your approval rests on; Alice confirms it with GitLab" value={commitSha} onChange={(e) => setCommitSha(e.target.value)} />}
+      {!isVerify && bound.data?.connected && snapshots.data?.length === 0 && (
+        <TextArea
+          label="Spec needs no change because…"
+          hint="For a bug fix or refactor: approve the spec as it is on its branch, without a merge request"
+          rows={2}
+          value={unchanged}
+          onChange={(e) => setUnchanged(e.target.value)}
+        />
       )}
       <TextArea label="Note (optional)" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
       <div className="resource-actions">
@@ -123,7 +142,9 @@ function StepDetails({ run, step }: { run: WorkflowRun; step: WorkflowRunStep })
               .map((d) => (
                 <li key={d.id}>
                   Round {d.round}: {d.decision === 'approved' ? 'approved' : 'changes requested'} by <ActorBadge actor={d.decidedBy} /> {formatDate(d.decidedAt)}
-                  {d.headSha && <> at {d.headSha.slice(0, 12)}</>}
+                  {d.headSha && <> at spec {d.headSha.slice(0, 12)}</>}
+                  {d.evidenceCommitSha && <>, code {d.evidenceCommitSha.slice(0, 12)}</>}
+                  {d.specUnchangedReason && <> (spec unchanged: {d.specUnchangedReason})</>}
                   {d.note && <> — {d.note}</>}
                 </li>
               ))}
@@ -141,6 +162,70 @@ function StepDetails({ run, step }: { run: WorkflowRun; step: WorkflowRunStep })
         <p className="resource-meta">No evidence required.</p>
       )}
     </div>
+  )
+}
+
+/** Merged (confirmed by GitLab) and Live (confirmed by a person), tracked apart from the steps. */
+function Delivery({ run }: { run: WorkflowRun }) {
+  const qc = useQueryClient()
+  const [iid, setIid] = useState('')
+  const [note, setNote] = useState('')
+  const onSuccess = (r: { run: WorkflowRun }) => qc.setQueryData(['workflow_run', run.id], r.run)
+  const merged = useMutation({ mutationFn: () => client.workflowRuns.markMerged(run.id, { mergeRequestIid: Number(iid) }), onSuccess })
+  const live = useMutation({ mutationFn: () => client.workflowRuns.markLive(run.id, { note: note.trim() }), onSuccess })
+  if (run.status === 'canceled') return null
+  const d = run.delivery
+  return (
+    <section className="resource-panel" aria-labelledby="wf-delivery">
+      <h2 id="wf-delivery" className="resource-panel-title">
+        Delivery
+      </h2>
+      <dl className="task-detail-meta">
+        <dt>Merged</dt>
+        <dd>
+          {d.merged ? (
+            <>
+              !{d.merged.mergeRequestIid}
+              {d.merged.mergeCommitSha && <> at {d.merged.mergeCommitSha.slice(0, 12)}</>}, {formatDate(d.merged.at)} {d.merged.by && <ActorBadge actor={d.merged.by} />}
+            </>
+          ) : (
+            'Not yet'
+          )}
+        </dd>
+        <dt>Live</dt>
+        <dd>{d.live ? <>{d.live.note}, {formatDate(d.live.at)} {d.live.by && <ActorBadge actor={d.live.by} />}</> : 'Not yet'}</dd>
+      </dl>
+      {!d.merged && (
+        <form
+          className="spec-toolbar"
+          onSubmit={(e) => {
+            e.preventDefault()
+            merged.mutate()
+          }}
+        >
+          <TextField label="Merged merge request number" inputMode="numeric" pattern="[0-9]+" value={iid} onChange={(e) => setIid(e.target.value)} required />
+          <Button type="submit" loading={merged.isPending}>
+            Record merged
+          </Button>
+        </form>
+      )}
+      {merged.error && <FieldMessage tone="error">{errorText(merged.error)}</FieldMessage>}
+      {d.merged && !d.live && (
+        <form
+          className="spec-toolbar"
+          onSubmit={(e) => {
+            e.preventDefault()
+            live.mutate()
+          }}
+        >
+          <TextField label="Where it is live" value={note} onChange={(e) => setNote(e.target.value)} required />
+          <Button type="submit" loading={live.isPending}>
+            Confirm live
+          </Button>
+        </form>
+      )}
+      {live.error && <FieldMessage tone="error">{errorText(live.error)}</FieldMessage>}
+    </section>
   )
 }
 
@@ -253,6 +338,7 @@ export function WorkflowRunPage() {
         </Table>
       </section>
       <SpecReview run={r} />
+      <Delivery run={r} />
     </div>
   )
 }

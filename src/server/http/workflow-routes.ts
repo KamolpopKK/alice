@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import * as z from 'zod'
 import { idSchema } from '../../shared/contracts'
-import { decideWorkflowStepInput, createWorkflowTemplateInput, publishWorkflowTemplateInput, saveWorkflowDraftInput, setWorkflowPublishersInput, startWorkflowRunInput } from '../../shared/workflows'
+import { markLiveInput, markMergedInput, decideWorkflowStepInput, createWorkflowTemplateInput, publishWorkflowTemplateInput, saveWorkflowDraftInput, setWorkflowPublishersInput, startWorkflowRunInput } from '../../shared/workflows'
 import type { AppContext } from '../context'
 import {
   createWorkflowTemplate,
@@ -14,6 +14,7 @@ import {
 } from '../domain/workflows'
 import { getTaskWorkflow, getWorkflowRun, listWorkflowRuns, startWorkflowRun } from '../domain/workflow-runs'
 import { decideWorkflowStep } from '../domain/workflow-gate'
+import { markRunLive, markRunMerged } from '../domain/workflow-delivery'
 import { requireAuth } from './auth'
 import { parse } from './validate'
 
@@ -61,6 +62,14 @@ export function registerWorkflowRoutes(app: FastifyInstance, ctx: AppContext): v
   app.post('/workflow-runs/:id/steps/:nodeId/decision', async (req, reply) => {
     const { id, nodeId } = parse(z.object({ id: idSchema, nodeId: z.string().trim().min(1).max(64) }), req.params)
     const result = await decideWorkflowStep(ctx, requireAuth(req), id, nodeId, parse(decideWorkflowStepInput, req.body))
+    return reply.status(result.created ? 201 : 200).send(result)
+  })
+  app.post('/workflow-runs/:id/merged', async (req, reply) => {
+    const result = await markRunMerged(ctx, requireAuth(req), parse(idParam, req.params).id, parse(markMergedInput, req.body).mergeRequestIid)
+    return reply.status(result.created ? 201 : 200).send(result)
+  })
+  app.post('/workflow-runs/:id/live', async (req, reply) => {
+    const result = markRunLive(ctx, requireAuth(req), parse(idParam, req.params).id, parse(markLiveInput, req.body).note)
     return reply.status(result.created ? 201 : 200).send(result)
   })
 }

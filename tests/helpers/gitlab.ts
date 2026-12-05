@@ -28,6 +28,7 @@ export interface FakeMergeRequest {
   sameProject?: boolean
   baseSha: string
   headSha: string
+  mergeCommitSha?: string
 }
 
 export interface FakeGitLabOptions {
@@ -88,6 +89,7 @@ export async function startFakeGitLab(options: FakeGitLabOptions): Promise<FakeG
         source_project_id: mr.sameProject === false ? 99 : 7,
         target_project_id: 7,
         sha: mr.headSha,
+        merge_commit_sha: mr.mergeCommitSha ?? null,
         diff_refs: { base_sha: mr.baseSha, head_sha: mr.headSha, start_sha: mr.baseSha },
       })
     }

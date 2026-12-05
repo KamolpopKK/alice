@@ -19,7 +19,7 @@ validation, actor attribution, activity history and live invalidation are identi
   "serverVersion": "0.2.0",
   "publicUrl": "https://alice.example.com",
   "clientApi": { "current": 1, "minimum": 1, "prefix": "/client/v1" },
-  "capabilities": ["projects", "tasks", "documents", "comments", "relationships", "activity", "search", "admin", "idempotency", "events.resume", "device-auth", "client-sessions", "task-pads", "saved-views", "project-planning", "approvals", "workflow-templates", "workflow-runs", "product-spec", "spec-merge-requests", "spec-gate"],
+  "capabilities": ["projects", "tasks", "documents", "comments", "relationships", "activity", "search", "admin", "idempotency", "events.resume", "device-auth", "client-sessions", "task-pads", "saved-views", "project-planning", "approvals", "workflow-templates", "workflow-runs", "product-spec", "spec-merge-requests", "spec-gate", "workflow-delivery"],
   "events": { "retentionHours": 24, "maxReplay": 1000 }
 }
 ```
@@ -74,6 +74,7 @@ All routes are below `/client/v1`. Bodies and queries use the shared zod schemas
 | Workflow runs | `GET/POST /workflow-templates/:id/runs`, `GET /workflow-runs/:id`, `GET /tasks/:id/workflow`; see [Workflow runs](#workflow-runs) |
 | Product Spec | `GET/PUT/DELETE /projects/:id/spec-binding`, `GET /projects/:id/spec/files`, `GET /projects/:id/spec/file`; see [Product Spec](#product-spec) |
 | Spec Gate | `POST /workflow-runs/:id/steps/:nodeId/decision`; see [Spec Gate](#spec-gate) |
+| Workflow delivery | `POST /workflow-runs/:id/merged`, `POST /workflow-runs/:id/live`; see [Verify and delivery](#verify-and-delivery) |
 | Spec merge requests | `GET/POST /workflow-runs/:id/spec-snapshots`, `GET /workflow-runs/:id/spec-snapshots/:snapshotId/diff`, `GET …/check`; see [Spec merge requests](#spec-merge-requests) |
 
 Lists use keyset pagination: `{ items, nextCursor }`. Pass `cursor=<nextCursor>` until it is `null`. `limit`
@@ -366,6 +367,27 @@ the Client API, MCP or a Task Pad):
   approval.
 - **Activity.** `workflow_step.done`, `workflow_step.approved`, `workflow_step.changes_requested`,
   `workflow_run.spec_review_required` and `workflow_run.completed` on the run.
+
+## Verify and delivery
+
+Capability `workflow-delivery`.
+
+- **Verify.** A review step that comes after another review step (for example Verify after Implement) is
+  approved with `commitSha`: the code commit the approval rests on. GitLab must know the commit in the
+  project's spec repository (`NOT_FOUND` otherwise); without it the decision answers `VALIDATION_ERROR`, and
+  without a connected repository `INVALID_STATE`. The full SHA is kept as `decision.evidenceCommitSha`.
+  Requesting changes on Verify sends work back to the step its request-changes edge names (usually Implement)
+  as a new round.
+- **Bug fixes and refactors.** A spec review can be approved with `specUnchanged: { reason }` instead of a
+  merge request: the decision keeps the reason and the spec branch's current commit as `headSha`, with no
+  snapshot or diff. It is refused when a merge request is already linked to the run.
+- **Merged.** `POST /workflow-runs/:id/merged` takes `{ mergeRequestIid }`. GitLab must report the merge
+  request as merged (`INVALID_STATE` otherwise); its merge commit is kept in `run.delivery.merged`. Recording the
+  same merge request again answers `200`.
+- **Live.** `POST /workflow-runs/:id/live` takes `{ note }` (where or how it is live) after Merged
+  (`INVALID_STATE` before). It is recorded once in `run.delivery.live`.
+- Only people record delivery; Alice never merges or deploys. Activity: `workflow_run.merged` and
+  `workflow_run.live`.
 
 The gate checks GitLab when someone approves and when a new head is linked. It does not contact GitLab when
 a later step is claimed or finished; those follow the last verified state.

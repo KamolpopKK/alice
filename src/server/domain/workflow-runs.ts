@@ -120,6 +120,12 @@ function toRun(db: DB, r: RunRow): WorkflowRun {
     graph,
     steps,
     decisions: listDecisions(db, r.id),
+    delivery: {
+      merged: r.merged_at
+        ? { mergeRequestIid: r.merged_mr_iid as number, mergeCommitSha: (r.merge_commit_sha as string | null) ?? null, at: r.merged_at as string, by: actorRef(db, (r.merged_by as string | null) ?? null) }
+        : null,
+      live: r.live_at ? { note: r.live_note as string, at: r.live_at as string, by: actorRef(db, (r.live_by as string | null) ?? null) } : null,
+    },
     startedAt: r.created_at,
     startedBy: actorRefFrom(r, 'created_by'),
     updatedAt: r.updated_at,

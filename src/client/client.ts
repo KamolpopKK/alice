@@ -7,7 +7,7 @@ import * as z from 'zod'
 import type { AuthenticationResponseJSON, PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON, RegistrationResponseJSON } from '@simplewebauthn/browser'
 import type { SavedView, createSavedViewInput } from '../shared/saved-views'
 import type { SpecBindingView, SpecDiff, SpecFileContent, SpecSnapshot, SpecSnapshotCheck, SpecTree, setSpecBindingInput } from '../shared/product-spec'
-import type { WorkflowStepDecision, decideWorkflowStepInput, TaskWorkflow, WorkflowRun, WorkflowTemplate, WorkflowTemplateSummary, WorkflowVersion, createWorkflowTemplateInput, saveWorkflowDraftInput, startWorkflowRunInput } from '../shared/workflows'
+import type { WorkflowStepDecision, decideWorkflowStepInput, markLiveInput, markMergedInput, TaskWorkflow, WorkflowRun, WorkflowTemplate, WorkflowTemplateSummary, WorkflowVersion, createWorkflowTemplateInput, saveWorkflowDraftInput, startWorkflowRunInput } from '../shared/workflows'
 import type {
   ActivityEvent,
   AccessRequest,
@@ -405,6 +405,9 @@ export class AliceClient {
     /** An approver approves or requests changes on a review step. Safe to retry within the same round. */
     decide: (runId: string, nodeId: string, input: In<typeof decideWorkflowStepInput>) =>
       this.call<{ run: WorkflowRun; decision: WorkflowStepDecision; created: boolean }>('POST', `/workflow-runs/${enc(runId)}/steps/${enc(nodeId)}/decision`, { body: input }),
+    /** GitLab must confirm the merge request is merged. */
+    markMerged: (runId: string, input: In<typeof markMergedInput>) => this.call<{ run: WorkflowRun; created: boolean }>('POST', `/workflow-runs/${enc(runId)}/merged`, { body: input }),
+    markLive: (runId: string, input: In<typeof markLiveInput>) => this.call<{ run: WorkflowRun; created: boolean }>('POST', `/workflow-runs/${enc(runId)}/live`, { body: input }),
   }
 
   /** Product Spec (capability `product-spec`): a project's spec folder in GitLab, read-only, for allowed readers. */

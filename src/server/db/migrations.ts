@@ -994,6 +994,23 @@ export const MIGRATIONS: Migration[] = [
       ) STRICT;
     `,
   },
+  {
+    version: 35,
+    name: 'workflow_verify_and_delivery',
+    sql: `
+      -- หลักฐานของการตัดสิน: commit โค้ดที่ GitLab ยืนยัน และเหตุผลเมื่ออ้างสเปกเดิม (bugfix/refactor)
+      ALTER TABLE workflow_step_decisions ADD COLUMN evidence_commit_sha TEXT;
+      ALTER TABLE workflow_step_decisions ADD COLUMN spec_unchanged_reason TEXT;
+      -- การส่งมอบแยกจากการจบ run: Merged ตรวจจาก GitLab, Live คนยืนยัน
+      ALTER TABLE workflow_runs ADD COLUMN merged_mr_iid INTEGER;
+      ALTER TABLE workflow_runs ADD COLUMN merge_commit_sha TEXT;
+      ALTER TABLE workflow_runs ADD COLUMN merged_at TEXT;
+      ALTER TABLE workflow_runs ADD COLUMN merged_by TEXT REFERENCES actors(id);
+      ALTER TABLE workflow_runs ADD COLUMN live_at TEXT;
+      ALTER TABLE workflow_runs ADD COLUMN live_note TEXT;
+      ALTER TABLE workflow_runs ADD COLUMN live_by TEXT REFERENCES actors(id);
+    `,
+  },
 ]
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version

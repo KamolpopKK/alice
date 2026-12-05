@@ -277,8 +277,21 @@ export const decideWorkflowStepInput = z
     decision: z.enum(['approve', 'request_changes']),
     snapshotId: z.string().trim().min(1).max(64).optional(),
     note: z.string().trim().max(2_000).optional(),
+    /** Verify: the code commit the approval rests on; GitLab must know it. */
+    commitSha: z.string().trim().regex(/^[0-9a-f]{7,64}$/i, 'Use a commit SHA').optional(),
+    /** Bug fixes and refactors: approve the spec as it is on its branch, saying why it needs no change. */
+    specUnchanged: z.object({ reason: z.string().trim().min(1).max(2_000) }).strict().optional(),
   })
   .strict()
+
+export const markMergedInput = z.object({ mergeRequestIid: z.coerce.number().int().min(1).max(1_000_000_000) }).strict()
+export const markLiveInput = z.object({ note: z.string().trim().min(1).max(2_000) }).strict()
+
+/** Delivery after the work: Merged is confirmed by GitLab, Live by a person. */
+export interface WorkflowRunDelivery {
+  merged: { mergeRequestIid: number; mergeCommitSha: string | null; at: string; by: ActorRef | null } | null
+  live: { note: string; at: string; by: ActorRef | null } | null
+}
 
 export interface WorkflowStepDecision {
   id: string
@@ -288,6 +301,10 @@ export interface WorkflowStepDecision {
   snapshotId: string | null
   headSha: string | null
   note: string | null
+  /** The code commit a Verify approval rests on. */
+  evidenceCommitSha: string | null
+  /** Set when the spec was approved as it is, without a merge request. */
+  specUnchangedReason: string | null
   decidedBy: ActorRef
   decidedAt: string
 }
@@ -337,6 +354,7 @@ export interface WorkflowRun {
   steps: WorkflowRunStep[]
   /** Approvers' decisions, oldest first; never removed. */
   decisions: WorkflowStepDecision[]
+  delivery: WorkflowRunDelivery
   startedAt: string
   startedBy: ActorRef | null
   updatedAt: string
