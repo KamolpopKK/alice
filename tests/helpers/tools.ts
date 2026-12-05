@@ -11,4 +11,5 @@ export const ALL_TOOLS = [
   'get_knowledge_context', 'list_topic_documents', 'put_topic_document', 'remove_topic_document',
   'list_knowledge_topics', 'get_knowledge_topic', 'create_knowledge_topic', 'update_knowledge_topic', 'archive_knowledge_topic', 'restore_knowledge_topic',
   'get_document_outline', 'get_document_preview', 'list_document_backlinks', 'list_document_topics',
+  'list_spec_files', 'read_spec_file',
 ]

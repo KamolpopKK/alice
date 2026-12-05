@@ -1,0 +1,50 @@
+/* Product Spec tab: semantic tokens only. */
+
+.spec-layout {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: var(--ui-space-4);
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .spec-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.spec-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--ui-space-3);
+}
+.spec-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--ui-space-1);
+}
+.spec-files button {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.spec-source {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.spec-form {
+  display: grid;
+  gap: var(--ui-space-3);
+  max-width: 640px;
+}
+.spec-readers {
+  display: grid;
+  gap: var(--ui-space-1);
+}
+.spec-files button[aria-current='page'] {
+  background: var(--ui-surface-selected);
+  font-weight: 600;
+}

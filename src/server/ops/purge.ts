@@ -152,6 +152,8 @@ export function executePurge(dbPath: string, cutoff: string, scopes: PurgeScope[
 
         run('UPDATE pads SET default_project_id = NULL WHERE default_project_id IN (?)', plan.projects)
         run('DELETE FROM project_documents WHERE project_id IN (?)', plan.projects)
+        run('DELETE FROM project_spec_readers WHERE project_id IN (?)', plan.projects)
+        run('DELETE FROM project_spec_bindings WHERE project_id IN (?)', plan.projects)
         run('DELETE FROM projects WHERE id IN (?)', plan.projects)
         if (plan.activityEvents > 0) db.prepare('DELETE FROM activity_events WHERE created_at < ?').run(plan.cutoff)
         db.prepare(`DELETE FROM installation WHERE key = 'maintenance_purge'`).run()

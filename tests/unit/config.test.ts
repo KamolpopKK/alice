@@ -50,4 +50,23 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...env, ALICE_SMTP_URL: 'smtps://u:synthetic-secret@mail.example.test/?debug=true' }))
       .toThrow(/^Invalid configuration:\n {2}- ALICE_SMTP_URL must be an smtp:\/\/ or smtps:\/\/ URL without a path, query, or fragment$/)
   })
+
+  it('reads GitLab credentials by name and never exposes their values', () => {
+    const token = 'synthetic-gitlab-token-value'
+    const config = loadConfig({ ALICE_GITLAB_URL: 'https://gitlab.example.test', ALICE_GITLAB_TOKEN_SPEC: token, ALICE_GITLAB_TOKEN_TEAM_DOCS: 'other-synthetic-value' })
+    expect(config.gitlab?.url.origin).toBe('https://gitlab.example.test')
+    expect(config.gitlab?.credentials).toEqual(['spec', 'team_docs'])
+    expect(config.gitlab?.token('spec')).toBe(token)
+    expect(JSON.stringify(config)).not.toContain(token)
+    expect(loadConfig({}).gitlab).toBeUndefined()
+    expect(() => loadConfig({ ALICE_GITLAB_TOKEN_SPEC: token })).toThrow(/ALICE_GITLAB_URL/)
+    expect(() => loadConfig({ ALICE_GITLAB_URL: 'https://gitlab.example.test' })).toThrow(/ALICE_GITLAB_TOKEN_<NAME>/)
+    expect(() => loadConfig({ NODE_ENV: 'production', ALICE_PUBLIC_URL: 'https://alice.example.test', ALICE_GITLAB_URL: 'http://gitlab.example.test', ALICE_GITLAB_TOKEN_SPEC: token })).toThrow(/https/)
+    try {
+      loadConfig({ ALICE_GITLAB_URL: 'https://u:x@gitlab.example.test', ALICE_GITLAB_TOKEN_SPEC: token })
+    } catch (err) {
+      expect(err).toBeInstanceOf(ConfigError)
+      expect(String(err)).not.toContain(token)
+    }
+  })
 })

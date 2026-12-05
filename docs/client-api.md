@@ -19,7 +19,7 @@ validation, actor attribution, activity history and live invalidation are identi
   "serverVersion": "0.2.0",
   "publicUrl": "https://alice.example.com",
   "clientApi": { "current": 1, "minimum": 1, "prefix": "/client/v1" },
-  "capabilities": ["projects", "tasks", "documents", "comments", "relationships", "activity", "search", "admin", "idempotency", "events.resume", "device-auth", "client-sessions", "task-pads", "saved-views", "project-planning", "approvals", "workflow-templates", "workflow-runs"],
+  "capabilities": ["projects", "tasks", "documents", "comments", "relationships", "activity", "search", "admin", "idempotency", "events.resume", "device-auth", "client-sessions", "task-pads", "saved-views", "project-planning", "approvals", "workflow-templates", "workflow-runs", "product-spec"],
   "events": { "retentionHours": 24, "maxReplay": 1000 }
 }
 ```
@@ -72,6 +72,7 @@ All routes are below `/client/v1`. Bodies and queries use the shared zod schemas
 | Saved views (owner only) | `GET/POST /saved-views`, `DELETE /saved-views/:id`; see [Saved views](#saved-views) |
 | Workflow templates | `GET/POST /projects/:id/workflow-templates`, `GET /workflow-templates/:id`, `PUT /workflow-templates/:id/draft`, `POST /workflow-templates/:id/publish`, `GET /workflow-templates/:id/versions/:version`, `PUT /workflow-templates/:id/publishers`; see [Workflow templates](#workflow-templates) |
 | Workflow runs | `GET/POST /workflow-templates/:id/runs`, `GET /workflow-runs/:id`, `GET /tasks/:id/workflow`; see [Workflow runs](#workflow-runs) |
+| Product Spec | `GET/PUT/DELETE /projects/:id/spec-binding`, `GET /projects/:id/spec/files`, `GET /projects/:id/spec/file`; see [Product Spec](#product-spec) |
 
 Lists use keyset pagination: `{ items, nextCursor }`. Pass `cursor=<nextCursor>` until it is `null`. `limit`
 is between 1 and 200. Resource ids are opaque server-generated strings; client-supplied ids are never accepted.
@@ -269,6 +270,42 @@ version of a workflow template. These routes exist only under `/client/v1`.
 
 Tasks that are not part of a run behave exactly as before. Archived tasks that belong to a run are kept by
 `purge`.
+
+## Product Spec
+
+Capability `product-spec`. A project can show its spec, a folder in a GitLab repository, read-only. These
+routes exist only under `/client/v1`. The server reads GitLab with a token named in its own configuration
+(see [Operations](operations.md#product-spec-from-gitlab)); the token never reaches clients, the database,
+backups or logs.
+
+- **Connecting.** `PUT /projects/:id/spec-binding` takes `{ gitlabProject, specPath, defaultBranch,
+  credential, readerIds }`. Only the workspace owner connects (`FORBIDDEN` otherwise), and the project must be
+  active.
+  - `credential` names a server credential, never a token. An unknown name answers `INVALID_STATE`.
+  - Before saving, GitLab must confirm that the credential is read-only: its scopes must include `read_api`
+    and contain only `read_api`, `read_repository`, `read_user` or `read_registry`. Anything that can write
+    (for example `api` or `write_repository`) answers `FORBIDDEN` and nothing is saved.
+  - The GitLab project and branch must exist (`NOT_FOUND`), and the folder must hold files on that branch
+    (`VALIDATION_ERROR`). `specPath` is a relative folder without `.` or `..` segments.
+  - `readerIds` lists the people and agents, besides the owner, who may read the spec. Saving again replaces
+    them. `DELETE /projects/:id/spec-binding` disconnects; nothing changes on GitLab.
+- **Who sees what.** `GET /projects/:id/spec-binding` answers `{ binding, connected, canRead, canManage,
+  credentials }` for anyone in the workspace. `binding` (GitLab project, folder, branch, credential name and
+  readers) is `null` for people who may not read the spec; `credentials` lists configured names for the owner
+  only.
+- **Reading.** Readers call `GET /projects/:id/spec/files?ref=` for the files of the folder and
+  `GET /projects/:id/spec/file?path=&ref=` for one text file. `ref` is a branch, tag or commit and defaults to
+  the binding's branch. Both answers carry `ref` and the `commitSha` they were read at, so a reader can cite
+  the exact revision. `path` is relative to the spec folder and can never leave it (`VALIDATION_ERROR`). Files
+  over 1 MB or folders over 2,000 entries answer `PAYLOAD_TOO_LARGE`; binary files answer `VALIDATION_ERROR`.
+- **Permissions on every path.** The same reader check runs for the Client API and the MCP tools
+  `list_spec_files` and `read_spec_file`; everyone else gets `FORBIDDEN`. Spec content is read from GitLab on
+  each request and never stored, indexed into search or added to task context.
+- **GitLab problems.** An unreachable GitLab, a server error or a rejected credential answers
+  `UPSTREAM_UNAVAILABLE` (HTTP 502) without GitLab's response.
+- **Activity.** `project.spec_connected`, `project.spec_updated` and `project.spec_disconnected` on the
+  project, with the GitLab project, folder, branch, credential name and reader changes. Clients refetch on
+  `project` events.
 
 ## Saved views
 

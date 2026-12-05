@@ -15,6 +15,7 @@ import { useTaskPages } from '../tasks/hooks'
 import { useCapability } from '../hooks'
 import { ProjectMembers, ProjectPlan } from './projectPlan'
 import { ProjectWorkflows } from '../workflows/ProjectWorkflows'
+import { ProjectSpec } from '../spec/ProjectSpec'
 import { isOpen } from '../tasks/model'
 import { errorText } from '../tasks/TaskDetail'
 import { TaskTable } from '../tasks/views'
@@ -24,7 +25,7 @@ export function useProject(id: string) {
   return useQuery({ queryKey: ['project', id], queryFn: () => client.projects.get(id) })
 }
 
-const TABS = ['overview', 'tasks', 'documents', 'knowledge', 'workflows', 'activity'] as const
+const TABS = ['overview', 'tasks', 'documents', 'knowledge', 'spec', 'workflows', 'activity'] as const
 type Tab = (typeof TABS)[number]
 
 /** Project Detail: Overview, Tasks, Documents, Knowledge, Workflows and Activity; the tab is in the URL (`?tab=`). */
@@ -35,7 +36,8 @@ export function ProjectDetailPage() {
   const knowledge = useCapability('project-knowledge')
   const requestedTab = params.get('tab') as Tab
   const workflows = useCapability('workflow-templates')
-  const tab: Tab = TABS.includes(requestedTab) && (requestedTab !== 'knowledge' || knowledge) && (requestedTab !== 'workflows' || workflows) ? requestedTab : 'overview'
+  const spec = useCapability('product-spec')
+  const tab: Tab = TABS.includes(requestedTab) && (requestedTab !== 'knowledge' || knowledge) && (requestedTab !== 'workflows' || workflows) && (requestedTab !== 'spec' || spec) ? requestedTab : 'overview'
   const [editing, setEditing] = useState(false)
   const planning = useCapability('project-planning')
   const qc = useQueryClient()
@@ -116,6 +118,7 @@ export function ProjectDetailPage() {
           { value: 'tasks', label: 'Tasks', content: <ProjectTasks project={p} /> },
           { value: 'documents', label: 'Documents', content: <LinkedDocuments target={{ projectId: p.id }} title="Project documents" /> },
           ...(knowledge ? [{ value: 'knowledge', label: 'Knowledge', content: <ProjectKnowledge projectId={p.id} archived={Boolean(p.archivedAt)} /> }] : []),
+          ...(spec ? [{ value: 'spec', label: 'Spec', content: <ProjectSpec project={p} /> }] : []),
           ...(workflows ? [{ value: 'workflows', label: 'Workflows', content: <ProjectWorkflows project={p} /> }] : []),
           { value: 'activity', label: 'Activity', content: <ProjectActivity project={p} /> },
         ]}
