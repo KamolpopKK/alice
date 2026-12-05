@@ -10,6 +10,9 @@
   with fixed commands; when the remote or GitLab cannot be checked, it says so instead of guessing. The
   folder and file names stay on the Mac; the server is asked about the branch name only
   (`GET /projects/:id/spec/branch`, capability `checkout-status`).
+- **Commit only the files you confirm, on Alice Desktop.** From the checkout panel, review each changed
+  file's diff, pick files and write a message. Alice checks the branch, HEAD and each file's content again
+  before committing, commits only the picked files (other staged changes stay staged) and never pushes.
 - **Workflow templates in the Client API.** A project can keep workflow templates: a draft graph of steps
   (who does each one, the skill it uses, the evidence it needs and who approves it) and published versions
   that never change. Publishing checks that the graph has one main path from Start to End, reaches every

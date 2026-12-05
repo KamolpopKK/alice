@@ -19,7 +19,8 @@ React UI (WebView)  ──invoke──▶  Rust core (src-tauri)  ──HTTPS─
   - data and links: `api_request`, `events_subscribe`, `events_unsubscribe`, `open_external`, `deeplink_take`;
   - Task Pad capture: `capture_take`, `shortcuts_get`, `shortcuts_set`, `shortcuts_reset`;
   - unsaved documents: `editor_dirty_set`, `editor_leave_reply` (main window only);
-  - spec checkout on this Mac: `checkout_bind`, `checkout_unbind`, `checkout_status`;
+  - spec checkout on this Mac: `checkout_bind`, `checkout_unbind`, `checkout_status`, `checkout_commit_preview`,
+    `checkout_commit`;
   - `app_info`.
 
   None of these return a credential. `api_request` refuses device and refresh endpoints, path tricks, and any
@@ -195,6 +196,20 @@ shell, no terminal prompts; ssh runs in batch mode). It never commits, pushes, f
 - **Checking the remote.** `git ls-remote` with this Mac's own Git credentials comes first. When it cannot
   reach the remote, GitLab's answer through Alice is used only if the checkout's remote is the project's
   spec repository. A checkout of another repository is refused. Nothing is guessed from branch names.
+
+### Commit only the files you confirm
+
+**Review and commit…** lists the files that differ from HEAD with their diffs (staged or not, new,
+deleted, renamed). Pick the files, write a commit message (required) and confirm.
+
+- **Checked again before writing.** The branch, HEAD and the content of every picked file must still be
+  what you reviewed (a `git hash-object` fingerprint per file). If anything changed, nothing is committed
+  and the review reloads so you confirm again.
+- **Only what you picked.** The commit uses `git commit --only` with the picked paths: changes staged for
+  other files stay staged and out of the commit, and unpicked files stay as they were. The repository's
+  hooks and your Git identity and signing settings apply as usual; a rejected commit changes nothing.
+- **Never pushed.** Committing does not push, fetch or open a merge request. Files with merge conflicts are
+  listed but cannot be picked.
 
 ## Reading documents
 

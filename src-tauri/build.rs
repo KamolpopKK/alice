@@ -39,6 +39,8 @@ fn main() {
         "checkout_bind",
         "checkout_unbind",
         "checkout_status",
+        "checkout_commit_preview",
+        "checkout_commit",
     ])))
     .expect("failed to run tauri-build");
 }

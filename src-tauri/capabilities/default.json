@@ -45,6 +45,8 @@
     "allow-editor-leave-reply",
     "allow-checkout-bind",
     "allow-checkout-unbind",
-    "allow-checkout-status"
+    "allow-checkout-status",
+    "allow-checkout-commit-preview",
+    "allow-checkout-commit"
   ]
 }
