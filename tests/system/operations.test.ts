@@ -227,7 +227,14 @@ describe('maintenance purge', () => {
     await owner.post<ClientContract.ProjectResult>(`/api/projects/${keepProject.id}/archive`)
     // project ที่มี workflow template เก็บไว้เป็นหลักฐาน แม้ไม่มี task เหลือ
     const workflowProject = (await owner.post<ClientContract.ProjectResult>('/api/projects', { name: 'Has a workflow' })).body.project
-    expect((await owner.post(`/client/v1/projects/${workflowProject.id}/workflow-templates`, { name: 'Feature' })).status).toBe(201)
+    const template = (await owner.post<{ template: { id: string } }>(`/client/v1/projects/${workflowProject.id}/workflow-templates`, { name: 'Feature' })).body.template
+    await owner.post(`/client/v1/workflow-templates/${template.id}/publish`, { draftRevision: 1 })
+    // task ที่อยู่ใน run (ทั้งงานและ task ของขั้น) ไม่ถูก purge แม้ archive แล้ว
+    const feature = (await owner.post<ClientContract.TaskResult>('/api/tasks', { title: 'Run feature', projectId: workflowProject.id, status: 'ready' })).body.task
+    const run = (await owner.post<{ run: { steps: Array<{ task: { id: string } | null }> } }>(`/client/v1/workflow-templates/${template.id}/runs`, { taskId: feature.id })).body.run
+    const stepTaskId = run.steps[0].task!.id
+    await owner.post(`/api/tasks/${stepTaskId}/archive`)
+    await owner.post(`/api/tasks/${feature.id}/archive`)
     await owner.post<ClientContract.ProjectResult>(`/api/projects/${workflowProject.id}/archive`)
     const doc = (await owner.post<ClientContract.DocumentResult>('/api/documents', { title: 'Churned', body: 'r1' })).body.document
     await owner.patch<ClientContract.DocumentResult>(`/api/documents/${doc.id}`, { body: 'r2' })
@@ -253,6 +260,8 @@ describe('maintenance purge', () => {
     expect((await owner.get<{ project: Contract.Project }>(`/api/projects/${project.id}`)).status).toBe(404)
     expect((await owner.get<{ project: Contract.Project }>(`/api/projects/${keepProject.id}`)).status).toBe(200)
     expect((await owner.get<{ project: Contract.Project }>(`/api/projects/${workflowProject.id}`)).status).toBe(200)
+    expect((await owner.get<{ task: Contract.Task }>(`/api/tasks/${stepTaskId}`)).status).toBe(200)
+    expect((await owner.get<{ task: Contract.Task }>(`/api/tasks/${feature.id}`)).status).toBe(200)
     expect((await owner.get<Contract.Page<Contract.SearchResult>>('/api/search?q=zeppelin&archived=all')).body.items).toHaveLength(0)
     const revisions = (await owner.get<Contract.Page<Contract.DocumentRevision>>(`/api/documents/${doc.id}/revisions`)).body.items
     expect(revisions.map((r) => r.number)).toEqual([3])

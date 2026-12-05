@@ -4,6 +4,7 @@ import { LinkedDocuments } from '../components/LinkedDocuments'
 import { CompleteTask, Comments } from '../components/Comments'
 import { Relations } from '../components/Relations'
 import { TaskApprovals } from '../tasks/approvals'
+import { TaskWorkflowSection } from '../workflows/runs'
 
 // ส่วนเพิ่มเติมของหน้า task detail ที่ task ถัด ๆ ไปเพิ่ม (relationships, documents, comments)
 export interface TaskSection {
@@ -11,6 +12,7 @@ export interface TaskSection {
   Component: ComponentType<{ task: Task }>
 }
 export const TASK_MAIN_SECTIONS: TaskSection[] = [
+  { key: 'workflow', Component: TaskWorkflowSection },
   { key: 'approvals', Component: TaskApprovals },
   { key: 'comments', Component: Comments },
 ]

@@ -13,6 +13,10 @@
   into place and connected by dragging, with a settings panel for who does each step, its skill, evidence
   and approvers. A list of steps adds, inserts, reorders and removes steps by keyboard. Problems that block
   publishing are listed and marked on the canvas before anyone publishes.
+- **Workflow runs.** A task can follow a published workflow from its Workflow section. The run keeps the
+  version it started on, opens the first step as a subtask assigned as the workflow says, and keeps later
+  steps locked. The Run View shows where the work is, who each step waits for, the evidence it needs and
+  where work goes next. Capability `workflow-runs`.
 
 ## 0.2.14 — 2026-12-02
 

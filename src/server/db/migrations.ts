@@ -890,6 +890,37 @@ export const MIGRATIONS: Migration[] = [
       ) STRICT;
     `,
   },
+  {
+    version: 31,
+    name: 'workflow_runs',
+    sql: `
+      -- run ผูกกับ published version เดียว (pin) และกับ task ของงานหนึ่งชิ้น; task หนึ่งมีได้หนึ่ง run
+      CREATE TABLE workflow_runs (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        project_id TEXT NOT NULL REFERENCES projects(id),
+        template_id TEXT NOT NULL REFERENCES workflow_templates(id),
+        version_id TEXT NOT NULL REFERENCES workflow_template_versions(id),
+        task_id TEXT NOT NULL UNIQUE REFERENCES tasks(id),
+        status TEXT NOT NULL CHECK(status IN ('active', 'done', 'canceled')),
+        current_node_id TEXT,
+        created_by TEXT REFERENCES actors(id),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX workflow_runs_template ON workflow_runs(template_id);
+      -- หนึ่งแถวต่อ run + node: task ของขั้นถูกสร้างครั้งเดียว แม้กดซ้ำหรือ retry
+      CREATE TABLE workflow_run_steps (
+        run_id TEXT NOT NULL REFERENCES workflow_runs(id),
+        node_id TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('locked', 'ready', 'in_progress', 'waiting_for_review', 'done')),
+        round INTEGER NOT NULL DEFAULT 0,
+        task_id TEXT UNIQUE REFERENCES tasks(id),
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (run_id, node_id)
+      ) STRICT;
+    `,
+  },
 ]
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version
