@@ -847,6 +847,49 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX sessions_trusted_browser ON sessions(trusted_browser_id);
     `,
   },
+  {
+    version: 30,
+    name: 'workflow_templates',
+    sql: `
+      -- template มี draft ที่แก้ได้หนึ่งชุด กับ published version ที่แก้ย้อนหลังไม่ได้ (run จะผูกกับ version)
+      CREATE TABLE workflow_templates (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        project_id TEXT NOT NULL REFERENCES projects(id),
+        name TEXT NOT NULL,
+        description TEXT NOT NULL,
+        draft_graph TEXT NOT NULL,
+        draft_revision INTEGER NOT NULL,
+        created_by TEXT REFERENCES actors(id),
+        updated_by TEXT REFERENCES actors(id),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX workflow_templates_project ON workflow_templates(project_id);
+      CREATE TABLE workflow_template_versions (
+        id TEXT PRIMARY KEY,
+        template_id TEXT NOT NULL REFERENCES workflow_templates(id),
+        version INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        graph TEXT NOT NULL,
+        draft_revision INTEGER NOT NULL,
+        published_by TEXT REFERENCES actors(id),
+        published_at TEXT NOT NULL,
+        UNIQUE (template_id, version)
+      ) STRICT;
+      CREATE TRIGGER workflow_template_versions_immutable BEFORE UPDATE ON workflow_template_versions
+      BEGIN
+        SELECT RAISE(ABORT, 'published workflow versions are immutable');
+      END;
+      CREATE TABLE workflow_template_publishers (
+        template_id TEXT NOT NULL REFERENCES workflow_templates(id),
+        actor_id TEXT NOT NULL REFERENCES actors(id),
+        added_by TEXT REFERENCES actors(id),
+        added_at TEXT NOT NULL,
+        PRIMARY KEY (template_id, actor_id)
+      ) STRICT;
+    `,
+  },
 ]
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version

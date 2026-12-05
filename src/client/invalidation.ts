@@ -14,6 +14,7 @@ const LIST_KEYS: Record<string, string[][]> = {
   pad_block: [['pad-search']],
   saved_view: [['saved-views']],
   approval: [['approvals']],
+  workflow_template: [['workflow-templates']],
 }
 
 /**

@@ -41,6 +41,10 @@ const PLAN_VERBS: Record<string, (d: Record<string, unknown>) => string> = {
   'approval.approved': (d) => `approved “${String(d.question)}”${d.note ? ` (${String(d.note)})` : ''}`,
   'approval.rejected': (d) => `rejected “${String(d.question)}”${d.note ? ` (${String(d.note)})` : ''}`,
   'approval.canceled': (d) => `withdrew the approval request “${String(d.question)}”`,
+  'workflow_template.created': (d) => `created workflow template “${String(d.name)}”`,
+  'workflow_template.draft_saved': (d) => `edited the draft of workflow template “${String(d.name)}”`,
+  'workflow_template.published': (d) => `published version ${String(d.version)} of workflow template “${String(d.name)}”`,
+  'workflow_template.publishers_changed': () => 'changed who can publish a workflow template',
 }
 
 export function describeActivity(event: ActivityEvent): string {

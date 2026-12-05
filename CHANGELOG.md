@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- **Workflow templates in the Client API.** A project can keep workflow templates: a draft graph of steps
+  (who does each one, the skill it uses, the evidence it needs and who approves it) and published versions
+  that never change. Publishing checks that the graph has one main path from Start to End, reaches every
+  step, and sends request-changes edges back to earlier steps only. The workspace owner and the people the
+  owner names may publish. Capability `workflow-templates`; there is no screen for it yet.
+
 ## 0.2.14 — 2026-12-02
 
 ### Fixed
