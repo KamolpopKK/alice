@@ -45,6 +45,7 @@ export function classifyError(err: unknown): ErrorClass {
       return 'compatibility'
     case 'NETWORK_ERROR':
     case 'RATE_LIMITED':
+    case 'UPSTREAM_UNAVAILABLE':
       return 'network'
     default:
       return 'internal'

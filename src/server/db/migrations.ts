@@ -921,6 +921,30 @@ export const MIGRATIONS: Migration[] = [
       ) STRICT;
     `,
   },
+  {
+    version: 32,
+    name: 'project_spec_bindings',
+    sql: `
+      -- Product Spec: project หนึ่งผูก GitLab project + โฟลเดอร์สเปกได้หนึ่งชุด
+      -- เก็บแค่ "ชื่อ" credential (token อยู่ใน env ของ server เท่านั้น)
+      CREATE TABLE project_spec_bindings (
+        project_id TEXT PRIMARY KEY REFERENCES projects(id),
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        gitlab_project TEXT NOT NULL,
+        spec_path TEXT NOT NULL,
+        default_branch TEXT NOT NULL,
+        credential TEXT NOT NULL,
+        updated_by TEXT REFERENCES actors(id),
+        updated_at TEXT NOT NULL
+      ) STRICT;
+      -- คนอ่านที่ owner อนุญาต (owner อ่านได้เสมอ)
+      CREATE TABLE project_spec_readers (
+        project_id TEXT NOT NULL REFERENCES project_spec_bindings(project_id),
+        actor_id TEXT NOT NULL REFERENCES actors(id),
+        PRIMARY KEY (project_id, actor_id)
+      ) STRICT;
+    `,
+  },
 ]
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version

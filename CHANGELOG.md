@@ -17,6 +17,11 @@
   version it started on, opens the first step as a subtask assigned as the workflow says, and keeps later
   steps locked. The Run View shows where the work is, who each step waits for, the evidence it needs and
   where work goes next. Capability `workflow-runs`.
+- **Product Spec from GitLab.** A project's Spec tab shows a folder from a GitLab repository, read-only, at
+  any branch, tag or commit. The workspace owner connects it with a read-only token configured on the server
+  (`ALICE_GITLAB_URL`, `ALICE_GITLAB_TOKEN_<NAME>`) and chooses who may read; Alice refuses tokens that can
+  write. Readers also reach it through the MCP tools `list_spec_files` and `read_spec_file`. Spec content is
+  never stored, searched or added to task context. Capability `product-spec`.
 
 ## 0.2.14 — 2026-12-02
 

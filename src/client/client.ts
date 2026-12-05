@@ -6,6 +6,7 @@ import type { KnowledgeTopic, KnowledgeTopicResult, TopicMutationInput, createKn
 import * as z from 'zod'
 import type { AuthenticationResponseJSON, PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON, RegistrationResponseJSON } from '@simplewebauthn/browser'
 import type { SavedView, createSavedViewInput } from '../shared/saved-views'
+import type { SpecBindingView, SpecFileContent, SpecTree, setSpecBindingInput } from '../shared/product-spec'
 import type { TaskWorkflow, WorkflowRun, WorkflowTemplate, WorkflowTemplateSummary, WorkflowVersion, createWorkflowTemplateInput, saveWorkflowDraftInput, startWorkflowRunInput } from '../shared/workflows'
 import type {
   ActivityEvent,
@@ -401,6 +402,17 @@ export class AliceClient {
       this.call<{ run: WorkflowRun; created: boolean }>('POST', `/workflow-templates/${enc(templateId)}/runs`, { body: input }),
     get: (id: string) => this.get<{ run: WorkflowRun }>(`/workflow-runs/${enc(id)}`).then((r) => r.run),
     forTask: (taskId: string) => this.get<{ workflow: TaskWorkflow | null }>(`/tasks/${enc(taskId)}/workflow`).then((r) => r.workflow),
+  }
+
+  /** Product Spec (capability `product-spec`): a project's spec folder in GitLab, read-only, for allowed readers. */
+  readonly productSpec = {
+    binding: (projectId: string) => this.get<SpecBindingView>(`/projects/${enc(projectId)}/spec-binding`),
+    /** Owner only; GitLab must confirm a read-only credential, the project, branch and folder first. */
+    connect: (projectId: string, input: In<typeof setSpecBindingInput>) => this.call<SpecBindingView>('PUT', `/projects/${enc(projectId)}/spec-binding`, { body: input }),
+    disconnect: (projectId: string) => this.call<SpecBindingView>('DELETE', `/projects/${enc(projectId)}/spec-binding`, { body: {} }),
+    files: (projectId: string, ref?: string) => this.get<SpecTree>(`/projects/${enc(projectId)}/spec/files`, ref ? { ref } : {}),
+    file: (projectId: string, path: string, ref?: string) =>
+      this.get<{ file: SpecFileContent }>(`/projects/${enc(projectId)}/spec/file`, ref ? { path, ref } : { path }).then((r) => r.file),
   }
 
   /** Saved Tasks views (capability `saved-views`); private to the signed-in human. */

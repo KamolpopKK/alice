@@ -38,6 +38,8 @@ maintenance operations.
 | `ALICE_SMTP_URL` | — | SMTP connection URL for emailed verification codes. Use `smtps://` for implicit TLS or `smtp://` with required STARTTLS. |
 | `ALICE_SMTP_FROM` | — | Sender address for verification emails. |
 | `ALICE_EMAIL_OTP_SECRET` | — | Random server secret of at least 32 characters. Rotation invalidates outstanding codes. |
+| `ALICE_GITLAB_URL` | — | GitLab origin for Product Spec, for example `https://gitlab.example.com`. Must be `https://` in production unless it is localhost. |
+| `ALICE_GITLAB_TOKEN_<NAME>` | — | A read-only GitLab token the owner can pick by `<name>` (lower case) when connecting a project's spec. See [Product Spec from GitLab](#product-spec-from-gitlab). |
 | `ALICE_PAUSE_ACCOUNT_ENROLLMENT` | `false` | Pause invitations, new membership approvals and account migration while keeping existing sign-in methods available. |
 | `ALICE_MCP_RATE_LIMIT` | `600` | MCP requests per token per minute. |
 | `ALICE_CLIENT_RATE_LIMIT` | `1200` | Client API requests per session (Web, Desktop, CLI) per minute. |
@@ -369,8 +371,24 @@ refused. The `Untitled` system project is never purged. The purge itself is reco
 
 ## Secrets
 
-Configure secrets (`ALICE_BOOTSTRAP_TOKEN`) through `.env` or your orchestrator, never in committed
+Configure secrets (`ALICE_BOOTSTRAP_TOKEN`, `ALICE_GITLAB_TOKEN_*`) through `.env` or your orchestrator, never in committed
 files. Logs redact authorization headers, cookies, CSRF tokens and invite tokens.
+
+## Product Spec from GitLab
+
+Projects can show a spec folder from one GitLab host, read-only.
+
+1. Create a GitLab token that can only read: a project or group access token, or a personal access token of
+   a reader account, with the `read_api` scope (add `read_repository` if you like). Do not give it `api`,
+   `write_repository` or any other write scope: Alice refuses to connect or read with such a token.
+2. Set `ALICE_GITLAB_URL` and `ALICE_GITLAB_TOKEN_<NAME>` (for example `ALICE_GITLAB_TOKEN_SPEC`) in the
+   server's environment and restart. Several tokens can be configured under different names.
+3. In the project's Spec tab, the owner picks the GitLab project, folder, branch and credential name and
+   chooses who may read.
+
+The database stores only the credential name. Rotate a token by changing the environment variable and
+restarting; bindings keep working under the same name. Alice checks the token's scopes again at least once a
+minute while it is used, and sends only `GET` requests to GitLab.
 
 ## Project knowledge preparation and recovery
 

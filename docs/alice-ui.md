@@ -105,6 +105,10 @@ These compositions are shared so that every area behaves the same way.
   each step's status on its node, a details panel for the chosen step (who, approvers, skill, evidence,
   task, where work goes next) and a table of steps with what each waits for. Task Detail has a Workflow
   section that starts a run from a published template or links to the run the task belongs to.
+- **Product Spec** (`src/web/spec/ProjectSpec.tsx`, the project's Spec tab). Readers pick a branch, tag or
+  commit, see the files with the commit they were read at, and read Markdown rendered or other text as is.
+  The owner connects or edits the GitLab folder and readers in the same tab. People who may not read see
+  only that a spec exists.
 - **Settings** (`src/web/settings/`). Categories show as a list beside the detail, or as list then
   detail with Back on narrow screens. A category appears only where it applies: Devices & Sessions on
   Remote, Workspaces in Desktop, Administration for Remote owners. The server still checks every

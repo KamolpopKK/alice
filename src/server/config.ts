@@ -8,6 +8,17 @@ export interface EmailAuthConfig {
   secret: string
 }
 
+/**
+ * GitLab ที่ใช้อ่าน Product Spec: host เดียว + token อ่านอย่างเดียวที่ตั้งชื่อไว้
+ * token อยู่ใน closure เท่านั้น ไม่เป็น property ของ object จึงไม่หลุดไปกับ log/JSON
+ */
+export interface GitLabConfig {
+  url: URL
+  /** Names of the configured credentials (ALICE_GITLAB_TOKEN_<NAME>), never their values. */
+  credentials: string[]
+  token(name: string): string | undefined
+}
+
 export interface AliceConfig {
   env: 'development' | 'production' | 'test'
   dataDir: string
@@ -22,6 +33,7 @@ export interface AliceConfig {
   requireVerifiedBootstrap: boolean
   pauseAccountEnrollment: boolean
   emailAuth?: EmailAuthConfig
+  gitlab?: GitLabConfig
   webDir: string
   /** Standalone agent tooling served under `/downloads/`. */
   downloadsDir: string
@@ -144,6 +156,28 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AliceConfig {
     }
   }
 
+  let gitlab: GitLabConfig | undefined
+  const tokens = new Map<string, string>()
+  for (const [key, value] of Object.entries(env)) {
+    const m = /^ALICE_GITLAB_TOKEN_([A-Z0-9_]+)$/.exec(key)
+    if (m && value) tokens.set(m[1].toLowerCase(), value)
+  }
+  if (env.ALICE_GITLAB_URL || tokens.size > 0) {
+    try {
+      if (!env.ALICE_GITLAB_URL) throw new Error('missing')
+      const url = new URL(env.ALICE_GITLAB_URL)
+      if (!['http:', 'https:'].includes(url.protocol) || url.search || url.hash || url.username || url.password) throw new Error('invalid')
+      if (nodeEnv === 'production' && url.protocol !== 'https:' && !LOCAL_HOSTS.has(url.hostname)) {
+        problems.push('ALICE_GITLAB_URL must use https:// in production')
+      }
+      if (tokens.size === 0) problems.push('Set at least one ALICE_GITLAB_TOKEN_<NAME> read-only token when ALICE_GITLAB_URL is set')
+      const names = [...tokens.keys()].sort()
+      gitlab = { url, credentials: names, token: (name) => tokens.get(name) }
+    } catch {
+      problems.push('ALICE_GITLAB_URL must be an http:// or https:// URL without credentials, query or fragment')
+    }
+  }
+
   const positiveInt = (name: string, raw: string | undefined, fallback: number) => {
     if (raw === undefined || raw === '') return fallback
     const n = Number(raw)
@@ -175,6 +209,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AliceConfig {
     requireVerifiedBootstrap,
     pauseAccountEnrollment,
     ...(emailAuth ? { emailAuth } : {}),
+    ...(gitlab ? { gitlab } : {}),
     webDir: path.resolve(env.ALICE_WEB_DIR || path.join(packageRoot(), 'dist', 'web')),
     downloadsDir: path.resolve(env.ALICE_DOWNLOADS_DIR || path.join(packageRoot(), 'dist', 'downloads')),
     logLevel: env.ALICE_LOG_LEVEL || (nodeEnv === 'test' ? 'warn' : 'info'),

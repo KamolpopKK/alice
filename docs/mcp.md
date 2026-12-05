@@ -31,6 +31,7 @@ Tool failures are returned as MCP tool results with `isError: true` and a JSON b
 | `RELATIONSHIP_CYCLE` / `INVALID_RELATIONSHIP` | Parent/blocker change would create a cycle, self-link or duplicate | Pick another relationship |
 | `PROTECTED_RESOURCE` | The `Untitled` system project cannot be renamed or archived | Do not retry |
 | `RATE_LIMITED` | Too many requests (HTTP 429) | Back off |
+| `UPSTREAM_UNAVAILABLE` | A connected service (GitLab for a Product Spec) could not be reached or refused the server's credential (HTTP 502) | Retry later or ask the owner to check the connection |
 | `INTERNAL_ERROR` | Unexpected server failure | Retry later |
 
 ## Tools
@@ -113,6 +114,15 @@ Task resources include `parentId`, `childCount` and `openBlockerCount`.
   include lifecycle/owner/project context and the same best-match explanation as `search_documents`.
 
 Enums: status `backlog | ready | in_progress | blocked | done | canceled`; priority `none | low | medium | high | urgent`.
+
+### Product Spec
+- `list_spec_files { projectId, ref? }` — files of the project's spec folder in GitLab at a branch, tag or
+  commit (the connected branch by default), with the `commitSha` it was read at.
+- `read_spec_file { projectId, path, ref? }` — one text file; `path` is relative to the spec folder. Cite the
+  returned `commitSha`.
+
+Only readers the workspace owner allowed may use them (`FORBIDDEN` otherwise); `UPSTREAM_UNAVAILABLE` means
+GitLab could not be reached. See [Product Spec](client-api.md#product-spec).
 
 ## Project knowledge tools
 

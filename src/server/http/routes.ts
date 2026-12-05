@@ -16,6 +16,7 @@ import { registerPadRoutes } from './pad-routes'
 import { registerKnowledgeRoutes } from './knowledge-routes'
 import { registerSavedViewRoutes } from './saved-view-routes'
 import { registerWorkflowRoutes } from './workflow-routes'
+import { registerSpecRoutes } from './spec-routes'
 import { registerDownloadRoutes } from './download-routes'
 import { registerMcp } from '../mcp/server'
 import { prepareBootstrap } from '../domain/identity'
@@ -48,6 +49,7 @@ const registerHumanRoutes: RouteRegistrar = async (app, ctx) => {
   await app.register(async (child) => registerKnowledgeRoutes(child, ctx), { prefix: CLIENT_API_PREFIX })
   // workflow template เป็นฟีเจอร์ใหม่: Client API เท่านั้น ไม่เพิ่มใน /api เดิม
   await app.register(async (child) => registerWorkflowRoutes(child, ctx), { prefix: CLIENT_API_PREFIX })
+  await app.register(async (child) => registerSpecRoutes(child, ctx), { prefix: CLIENT_API_PREFIX })
   for (const prefix of HUMAN_ROUTE_PREFIXES) {
     await app.register(
       async (child) => {
