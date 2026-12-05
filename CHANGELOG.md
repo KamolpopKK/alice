@@ -8,7 +8,11 @@
   (who does each one, the skill it uses, the evidence it needs and who approves it) and published versions
   that never change. Publishing checks that the graph has one main path from Start to End, reaches every
   step, and sends request-changes edges back to earlier steps only. The workspace owner and the people the
-  owner names may publish. Capability `workflow-templates`; there is no screen for it yet.
+  owner names may publish. Capability `workflow-templates`.
+- **Workflow Builder.** Projects have a Workflows tab. A template opens on a canvas where steps are dragged
+  into place and connected by dragging, with a settings panel for who does each step, its skill, evidence
+  and approvers. A list of steps adds, inserts, reorders and removes steps by keyboard. Problems that block
+  publishing are listed and marked on the canvas before anyone publishes.
 
 ## 0.2.14 — 2026-12-02
 
