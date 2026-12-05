@@ -26,6 +26,11 @@
   confirms the merge request, its branches and exact commits; Alice records the changed spec files' paths
   and before/after fingerprints, shows the diff from GitLab, and tells whether the spec still matches the
   review (pushing only code keeps it current). Capability `spec-merge-requests`.
+- **Spec Gate.** Workflow runs move on by themselves: finishing a step opens the next, and the last step
+  finishes the work. Review steps are approved or sent back by their approvers in the Run View, never by
+  completing the task, from any client. Approving checks the latest spec revision with GitLab first; a
+  changed or unverifiable spec keeps the gate closed. When the spec changes after approval, the review opens
+  again and later steps wait, keeping their work. Capability `spec-gate`.
 
 ## 0.2.14 — 2026-12-02
 

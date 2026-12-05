@@ -126,6 +126,10 @@ Enums: status `backlog | ready | in_progress | blocked | done | canceled`; prior
 - `list_spec_snapshots { runId }` and `get_spec_diff { runId, snapshotId }` — the recorded revisions and the
   spec diff of one, read from GitLab.
 
+In a workflow run, `complete_task` finishes a step and hands on to the next. It answers `INVALID_STATE` for a
+review step (people approve those in Alice), for a step waiting for its spec review, and for the run's own
+task; see [Spec Gate](client-api.md#spec-gate).
+
 Only readers the workspace owner allowed may use them (`FORBIDDEN` otherwise); `UPSTREAM_UNAVAILABLE` means
 GitLab could not be reached. See [Product Spec](client-api.md#product-spec).
 

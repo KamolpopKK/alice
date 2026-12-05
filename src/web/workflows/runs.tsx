@@ -5,10 +5,11 @@ import { ArrowLeft, Lock, Workflow as WorkflowIcon } from 'lucide-react'
 import type { Task } from '../../shared/contracts'
 import type { WorkflowRun, WorkflowRunStep, WorkflowStepStatus } from '../../shared/workflows'
 import { client } from '../api'
+import { useMe } from '../auth'
 import { ActorBadge, formatDate } from '../components/ui'
 import { useCapability } from '../hooks'
 import { errorText } from '../tasks/TaskDetail'
-import { Badge, Banner, Button, FieldMessage, Icon, SelectField, Skeleton, Table, type Tone } from '../ui'
+import { Badge, Banner, Button, FieldMessage, Icon, SelectField, Skeleton, Table, TextArea, type Tone } from '../ui'
 import { SpecReview } from '../spec/SpecReview'
 import { Canvas, type Selection } from './Canvas'
 import './workflows.css'
@@ -29,6 +30,48 @@ function StepStatus({ status }: { status: WorkflowStepStatus }) {
   )
 }
 
+/** Approve or request changes on an open review step, for its approvers. With a spec, the latest snapshot is approved. */
+function ReviewDecision({ run, step }: { run: WorkflowRun; step: WorkflowRunStep }) {
+  const me = useMe()
+  const qc = useQueryClient()
+  const [note, setNote] = useState('')
+  const bound = useQuery({ queryKey: ['spec-binding', run.projectId], queryFn: () => client.productSpec.binding(run.projectId) })
+  const snapshots = useQuery({ queryKey: ['spec-snapshots', run.id], queryFn: () => client.productSpec.snapshots(run.id), enabled: Boolean(bound.data?.canRead) })
+  const decide = useMutation({
+    mutationFn: (decision: 'approve' | 'request_changes') =>
+      client.workflowRuns.decide(run.id, step.nodeId, { decision, ...(snapshots.data?.[0] ? { snapshotId: snapshots.data[0].id } : {}), ...(note.trim() ? { note: note.trim() } : {}) }),
+    onSuccess: (r) => {
+      qc.setQueryData(['workflow_run', run.id], r.run)
+      void qc.invalidateQueries({ queryKey: ['spec-snapshots', run.id] })
+      setNote('')
+    },
+  })
+  const open = run.status === 'active' && (step.status === 'ready' || step.status === 'in_progress')
+  if (!open || !step.approvers.some((a) => a.id === me.id)) return null
+  return (
+    <div className="wf-decision">
+      <h3 className="task-section-title">Your decision</h3>
+      {bound.data?.connected && snapshots.data?.[0] && (
+        <p className="resource-meta">
+          Approves the spec at merge request !{snapshots.data[0].mergeRequest.iid}, head {snapshots.data[0].headSha.slice(0, 12)}. Alice checks it with GitLab first.
+        </p>
+      )}
+      <TextArea label="Note (optional)" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
+      <div className="resource-actions">
+        <Button variant="primary" loading={decide.isPending && decide.variables === 'approve'} onClick={() => decide.mutate('approve')}>
+          Approve
+        </Button>
+        {step.requestChangesTo && (
+          <Button loading={decide.isPending && decide.variables === 'request_changes'} onClick={() => decide.mutate('request_changes')}>
+            Request changes
+          </Button>
+        )}
+      </div>
+      {decide.error && <FieldMessage tone="error">{errorText(decide.error)}</FieldMessage>}
+    </div>
+  )
+}
+
 /** What one step needs: who does it, who approves, the evidence, and where work goes next. */
 function StepDetails({ run, step }: { run: WorkflowRun; step: WorkflowRunStep }) {
   const title = (id: string | null) => (id ? (run.graph.nodes.find((n) => n.id === id)?.title ?? id) : null)
@@ -41,6 +84,11 @@ function StepDetails({ run, step }: { run: WorkflowRun; step: WorkflowRunStep })
         {step.round > 1 && <span className="resource-meta">Round {step.round}</span>}
       </div>
       {step.lockedReason && <p className="resource-meta">{step.lockedReason}.</p>}
+      {step.blockedReason && (
+        <p className="wf-notice" role="status">
+          {step.blockedReason}.
+        </p>
+      )}
       <dl className="task-detail-meta">
         <dt>Who does it</dt>
         <dd>{step.task?.assignee ? <ActorBadge actor={step.task.assignee} /> : step.assignee ? <ActorBadge actor={step.assignee} /> : 'Not set'}</dd>
@@ -65,6 +113,23 @@ function StepDetails({ run, step }: { run: WorkflowRun; step: WorkflowRunStep })
           </>
         )}
       </dl>
+      <ReviewDecision run={run} step={step} />
+      {run.decisions.some((d) => d.nodeId === step.nodeId) && (
+        <>
+          <h3 className="task-section-title">Decisions</h3>
+          <ul className="wf-issues">
+            {run.decisions
+              .filter((d) => d.nodeId === step.nodeId)
+              .map((d) => (
+                <li key={d.id}>
+                  Round {d.round}: {d.decision === 'approved' ? 'approved' : 'changes requested'} by <ActorBadge actor={d.decidedBy} /> {formatDate(d.decidedAt)}
+                  {d.headSha && <> at {d.headSha.slice(0, 12)}</>}
+                  {d.note && <> — {d.note}</>}
+                </li>
+              ))}
+          </ul>
+        </>
+      )}
       <h3 className="task-section-title">Evidence</h3>
       {step.evidence.length ? (
         <ul className="wf-issues">
@@ -181,7 +246,7 @@ export function WorkflowRunPage() {
                   <StepStatus status={s.status} />
                 </td>
                 <td>{s.task?.assignee ? <ActorBadge actor={s.task.assignee} /> : s.assignee ? <ActorBadge actor={s.assignee} /> : 'Not set'}</td>
-                <td>{s.lockedReason ?? (s.status === 'done' ? '—' : s.evidence.length ? `Evidence: ${s.evidence.join(', ')}` : 'The step’s task')}</td>
+                <td>{s.lockedReason ?? s.blockedReason ?? (s.status === 'done' ? '—' : s.evidence.length ? `Evidence: ${s.evidence.join(', ')}` : 'The step’s task')}</td>
               </tr>
             ))}
           </tbody>
