@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import * as z from 'zod'
 import { idSchema } from '../../shared/contracts'
-import { createWorkflowTemplateInput, publishWorkflowTemplateInput, saveWorkflowDraftInput, setWorkflowPublishersInput, startWorkflowRunInput } from '../../shared/workflows'
+import { decideWorkflowStepInput, createWorkflowTemplateInput, publishWorkflowTemplateInput, saveWorkflowDraftInput, setWorkflowPublishersInput, startWorkflowRunInput } from '../../shared/workflows'
 import type { AppContext } from '../context'
 import {
   createWorkflowTemplate,
@@ -13,6 +13,7 @@ import {
   setWorkflowPublishers,
 } from '../domain/workflows'
 import { getTaskWorkflow, getWorkflowRun, listWorkflowRuns, startWorkflowRun } from '../domain/workflow-runs'
+import { decideWorkflowStep } from '../domain/workflow-gate'
 import { requireAuth } from './auth'
 import { parse } from './validate'
 
@@ -56,5 +57,10 @@ export function registerWorkflowRoutes(app: FastifyInstance, ctx: AppContext): v
   app.get('/tasks/:id/workflow', async (req) => {
     requireAuth(req)
     return getTaskWorkflow(ctx, parse(idParam, req.params).id)
+  })
+  app.post('/workflow-runs/:id/steps/:nodeId/decision', async (req, reply) => {
+    const { id, nodeId } = parse(z.object({ id: idSchema, nodeId: z.string().trim().min(1).max(64) }), req.params)
+    const result = await decideWorkflowStep(ctx, requireAuth(req), id, nodeId, parse(decideWorkflowStepInput, req.body))
+    return reply.status(result.created ? 201 : 200).send(result)
   })
 }

@@ -237,3 +237,7 @@
 .wf-run-steps li[aria-current='step'] {
   font-weight: 600;
 }
+.wf-decision {
+  display: grid;
+  gap: var(--ui-space-2);
+}

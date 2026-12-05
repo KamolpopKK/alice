@@ -107,6 +107,8 @@ These compositions are shared so that every area behaves the same way.
   section that starts a run from a published template or links to the run the task belongs to. Spec
   readers see a Spec review section (`src/web/spec/SpecReview.tsx`) to link the Draft MR, with its commits,
   the changed spec files' fingerprints, whether the spec still matches the review, and the diff on demand.
+  Approvers of an open review step see Approve and Request changes in its details, with the decisions of
+  every round; a step waiting for a spec review again shows why.
 - **Product Spec** (`src/web/spec/ProjectSpec.tsx`, the project's Spec tab). Readers pick a branch, tag or
   commit, see the files with the commit they were read at, and read Markdown rendered or other text as is.
   The owner connects or edits the GitLab folder and readers in the same tab. People who may not read see
