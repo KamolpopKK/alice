@@ -972,6 +972,28 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX workflow_run_spec_snapshots_run ON workflow_run_spec_snapshots(run_id, created_at);
     `,
   },
+  {
+    version: 34,
+    name: 'workflow_step_decisions',
+    sql: `
+      -- การตัดสินของผู้อนุมัติต่อหนึ่งขั้นหนึ่งรอบ: บันทึกครั้งเดียว (กดซ้ำไม่เปิด task ซ้ำ) และเก็บเป็นประวัติตลอด
+      -- snapshot_id/head_sha คือ revision ของสเปกที่ผู้อนุมัติเห็นและ server ตรวจกับ GitLab แล้ว
+      CREATE TABLE workflow_step_decisions (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        run_id TEXT NOT NULL REFERENCES workflow_runs(id),
+        node_id TEXT NOT NULL,
+        round INTEGER NOT NULL,
+        decision TEXT NOT NULL CHECK(decision IN ('approved', 'changes_requested')),
+        snapshot_id TEXT REFERENCES workflow_run_spec_snapshots(id),
+        head_sha TEXT,
+        note TEXT,
+        decided_by TEXT NOT NULL REFERENCES actors(id),
+        decided_at TEXT NOT NULL,
+        UNIQUE (run_id, node_id, round)
+      ) STRICT;
+    `,
+  },
 ]
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version

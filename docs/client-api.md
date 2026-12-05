@@ -19,7 +19,7 @@ validation, actor attribution, activity history and live invalidation are identi
   "serverVersion": "0.2.0",
   "publicUrl": "https://alice.example.com",
   "clientApi": { "current": 1, "minimum": 1, "prefix": "/client/v1" },
-  "capabilities": ["projects", "tasks", "documents", "comments", "relationships", "activity", "search", "admin", "idempotency", "events.resume", "device-auth", "client-sessions", "task-pads", "saved-views", "project-planning", "approvals", "workflow-templates", "workflow-runs", "product-spec", "spec-merge-requests"],
+  "capabilities": ["projects", "tasks", "documents", "comments", "relationships", "activity", "search", "admin", "idempotency", "events.resume", "device-auth", "client-sessions", "task-pads", "saved-views", "project-planning", "approvals", "workflow-templates", "workflow-runs", "product-spec", "spec-merge-requests", "spec-gate"],
   "events": { "retentionHours": 24, "maxReplay": 1000 }
 }
 ```
@@ -73,6 +73,7 @@ All routes are below `/client/v1`. Bodies and queries use the shared zod schemas
 | Workflow templates | `GET/POST /projects/:id/workflow-templates`, `GET /workflow-templates/:id`, `PUT /workflow-templates/:id/draft`, `POST /workflow-templates/:id/publish`, `GET /workflow-templates/:id/versions/:version`, `PUT /workflow-templates/:id/publishers`; see [Workflow templates](#workflow-templates) |
 | Workflow runs | `GET/POST /workflow-templates/:id/runs`, `GET /workflow-runs/:id`, `GET /tasks/:id/workflow`; see [Workflow runs](#workflow-runs) |
 | Product Spec | `GET/PUT/DELETE /projects/:id/spec-binding`, `GET /projects/:id/spec/files`, `GET /projects/:id/spec/file`; see [Product Spec](#product-spec) |
+| Spec Gate | `POST /workflow-runs/:id/steps/:nodeId/decision`; see [Spec Gate](#spec-gate) |
 | Spec merge requests | `GET/POST /workflow-runs/:id/spec-snapshots`, `GET /workflow-runs/:id/spec-snapshots/:snapshotId/diff`, `GET …/check`; see [Spec merge requests](#spec-merge-requests) |
 
 Lists use keyset pagination: `{ items, nextCursor }`. Pass `cursor=<nextCursor>` until it is `null`. `limit`
@@ -335,6 +336,39 @@ routes; everyone else gets `FORBIDDEN`.
   never counts as current.
 - **Activity.** `workflow_run.spec_linked` on the run, with the merge request IID, base and head commits and
   the number of spec files, never their paths or content.
+
+## Spec Gate
+
+Capability `spec-gate`. Workflow runs move on by these rules, whichever client changes a task (the web app,
+the Client API, MCP or a Task Pad):
+
+- **Steps hand on.** Finishing a step's task finishes the step and opens the next one, once. Finishing the
+  last step finishes the run, and the run's own task is marked done. That task cannot be marked done or
+  canceled while its run is active (`INVALID_STATE`), and a step's task cannot be canceled on its own.
+- **Reviews are decided, not completed.** A step with approvers is a review. Its task cannot be marked done
+  (`INVALID_STATE`); an approver calls `POST /workflow-runs/:id/steps/:nodeId/decision` with
+  `{ decision: "approve" | "request_changes", snapshotId?, note? }`. Only the step's approvers decide
+  (`FORBIDDEN`), and only while the step is open.
+  - **Approving with a connected spec** needs `snapshotId` to be the run's latest spec snapshot (see
+    [Spec merge requests](#spec-merge-requests)); an older one answers `CONFLICT` with
+    `details.latestSnapshotId`. The server checks the snapshot with GitLab first: a spec that changed since,
+    or a revision GitLab cannot confirm, answers `INVALID_STATE` and the gate stays closed. Without a
+    snapshot at all it answers `INVALID_STATE`.
+  - **Requesting changes** reopens the step the workflow sends work back to, with a new task and `round`
+    increased; the steps in between lock again. Earlier rounds' tasks stay closed as history.
+  - Deciding the same round again with the same decision answers `200` with the recorded decision
+    (`created: false`) and opens nothing twice; a different decision for a decided round answers
+    `INVALID_STATE`. Decisions are listed in `run.decisions` and never removed.
+- **Later steps wait for the review.** A step after a review cannot start (`in_progress`) or finish until
+  that review is approved. When a newly linked spec snapshot changes the spec files of the approved revision,
+  the review opens again for a new round; steps after it keep their tasks and work but show `blockedReason`
+  and cannot finish until the review is approved again. Linking a head that only changes code keeps the
+  approval.
+- **Activity.** `workflow_step.done`, `workflow_step.approved`, `workflow_step.changes_requested`,
+  `workflow_run.spec_review_required` and `workflow_run.completed` on the run.
+
+The gate checks GitLab when someone approves and when a new head is linked. It does not contact GitLab when
+a later step is claimed or finished; those follow the last verified state.
 
 ## Saved views
 

@@ -18,6 +18,7 @@ import { requireActiveActor, type Actor } from './actors'
 import { findProjectRow, systemProjectId } from './projects'
 import { actorCols, actorRefFrom, decodeCursor, diff, encodeCursor } from './sql'
 import { compileQuery, indexResource, matchClauses } from './search'
+import { afterTaskStatus, guardTaskStatus } from './workflow-gate'
 
 export const TASK_SELECT = `SELECT t.*, p.name AS project_name, p.system_key AS project_system_key, p.archived_at AS project_archived_at,
     ${actorCols('asg', 'assignee')}, ${actorCols('cb', 'created_by')}, ${actorCols('ub', 'updated_by')}
@@ -198,6 +199,8 @@ export function applyTaskPatch(m: Mutation, actor: Actor, row: TaskRow, patch: T
   const changes = diff(current, patch)
   if (Object.keys(changes).length === 0) return { changes, activityId: null as string | null }
 
+  // Spec Gate: ทุกช่องทางที่เปลี่ยนสถานะ task ผ่านจุดนี้
+  if (changes.status) guardTaskStatus(m.db, row, patch.status!)
   if (changes.projectId) resolveDestinationProject(m.db, m.workspaceId, patch.projectId)
   if (changes.assigneeId && patch.assigneeId) requireActiveActor(m.db, m.workspaceId, patch.assigneeId)
 
@@ -231,6 +234,7 @@ export function applyTaskPatch(m: Mutation, actor: Actor, row: TaskRow, patch: T
   const alsoInvalidate = [{ type: 'project', id: row.project_id }]
   if (changes.projectId) alsoInvalidate.push({ type: 'project', id: next.projectId })
   const activityId = m.record({ verb, resource: { type: 'task', id: row.id }, data: { changes, ...extraData }, alsoInvalidate })
+  if (changes.status) afterTaskStatus(m, actor, row.id, next.status)
   return { changes, activityId }
 }
 

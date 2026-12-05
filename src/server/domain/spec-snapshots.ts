@@ -9,6 +9,7 @@ import { mutate } from './activity'
 import type { Actor } from './actors'
 import { openSpecSource } from './product-spec'
 import { actorCols, actorRefFrom } from './sql'
+import { requireReReviewIfSpecChanged } from './workflow-gate'
 
 interface SnapshotRow {
   id: string
@@ -141,6 +142,8 @@ export async function linkSpecMergeRequest(ctx: AppContext, actor: Actor, runId:
       .run(id, m.workspaceId, runId, iid, mr.title, mr.webUrl, mr.draft ? 1 : 0, mr.state, mr.sourceBranch, mr.targetBranch, mr.baseSha, mr.headSha, JSON.stringify(files), actor.id, m.now)
     // activity เห็นได้ทั้ง workspace: ไม่ใส่ path หรือเนื้อหาสเปก
     m.record({ verb: 'workflow_run.spec_linked', resource: { type: 'workflow_run', id: runId }, data: { snapshotId: id, mergeRequestIid: iid, baseSha: mr.baseSha, headSha: mr.headSha, specFiles: files.length } })
+    // สเปกต่างจาก revision ที่อนุมัติไปแล้ว: เปิดขั้นรีวิวใหม่ งานขั้นถัดไปยังอยู่แต่ส่งต่อไม่ได้จนกว่าจะอนุมัติใหม่
+    requireReReviewIfSpecChanged(m, actor, runId, files)
     return id
   }).value
   return { snapshot: toSnapshot(findSnapshot(ctx.db, ctx.workspaceId, runId, created)), created: created === id }

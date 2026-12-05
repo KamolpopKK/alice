@@ -19,6 +19,7 @@ import { mutate, type Mutation } from './activity'
 import { findActorRow, type Actor } from './actors'
 import { actorCols, actorRefFrom } from './sql'
 import { insertTask, requireTaskRow } from './tasks'
+import { blockedReason, listDecisions } from './workflow-gate'
 
 /*
  * Workflow runs (capability `workflow-runs`). Starting a run pins one published version and opens the
@@ -54,10 +55,10 @@ const RUN_SELECT = `SELECT r.*, t.name AS template_name, v.version AS version_nu
   FROM workflow_runs r JOIN workflow_templates t ON t.id = r.template_id JOIN workflow_template_versions v ON v.id = r.version_id
   LEFT JOIN actors cb ON cb.id = r.created_by`
 
-const nextOf = (g: WorkflowGraph, id: string) => g.edges.find((e) => e.kind === 'next' && e.from === id)?.to ?? null
+export const nextOf = (g: WorkflowGraph, id: string) => g.edges.find((e) => e.kind === 'next' && e.from === id)?.to ?? null
 
 /** Step nodes in main-path order (a published graph always has exactly one path). */
-function mainPathSteps(g: WorkflowGraph): WorkflowNode[] {
+export function mainPathSteps(g: WorkflowGraph): WorkflowNode[] {
   const byId = new Map(g.nodes.map((n) => [n.id, n]))
   const out: WorkflowNode[] = []
   const seen = new Set<string>()
@@ -105,6 +106,7 @@ function toRun(db: DB, r: RunRow): WorkflowRun {
       nextNodeId: nextOf(graph, node.id),
       requestChangesTo: graph.edges.find((e) => e.kind === 'request_changes' && e.from === node.id)?.to ?? null,
       lockedReason: status === 'locked' ? (previous ? `Waiting for “${previous.title}” to finish` : 'Waiting for the run to start') : null,
+      blockedReason: status === 'ready' || status === 'in_progress' ? blockedReason(db, r.id, node.id) : null,
     }
   })
   return {
@@ -117,6 +119,7 @@ function toRun(db: DB, r: RunRow): WorkflowRun {
     currentNodeId: r.current_node_id,
     graph,
     steps,
+    decisions: listDecisions(db, r.id),
     startedAt: r.created_at,
     startedBy: actorRefFrom(r, 'created_by'),
     updatedAt: r.updated_at,
@@ -153,7 +156,7 @@ export function listWorkflowRuns(ctx: AppContext, templateId: string): WorkflowR
  * The task is a subtask of the feature task and is assigned as the pinned version says, when that
  * person or agent is still active.
  */
-function openStep(m: Mutation, actor: Actor, run: { id: string; projectId: string; featureTaskId: string; featureTitle: string; versionLabel: string }, node: WorkflowNode): string {
+export function openStep(m: Mutation, actor: Actor, run: { id: string; projectId: string; featureTaskId: string; featureTitle: string; versionLabel: string }, node: WorkflowNode): string {
   const existing = m.db.prepare('SELECT task_id FROM workflow_run_steps WHERE run_id = ? AND node_id = ?').get(run.id, node.id) as { task_id: string | null } | undefined
   if (existing?.task_id) return existing.task_id
   const assignee = node.assigneeId ? findActorRow(m.db, node.assigneeId) : undefined

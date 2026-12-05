@@ -268,6 +268,30 @@ export type WorkflowStepStatus = (typeof WORKFLOW_STEP_STATUSES)[number]
 /** Starts a run for an existing task. Without `version`, the latest published version is used. */
 export const startWorkflowRunInput = z.object({ taskId: z.string().trim().min(1).max(64), version: z.number().int().min(1).optional() }).strict()
 
+export const WORKFLOW_DECISIONS = ['approved', 'changes_requested'] as const
+export type WorkflowDecisionKind = (typeof WORKFLOW_DECISIONS)[number]
+
+/** An approver's decision on a review step. With a connected spec, `snapshotId` names the revision they reviewed. */
+export const decideWorkflowStepInput = z
+  .object({
+    decision: z.enum(['approve', 'request_changes']),
+    snapshotId: z.string().trim().min(1).max(64).optional(),
+    note: z.string().trim().max(2_000).optional(),
+  })
+  .strict()
+
+export interface WorkflowStepDecision {
+  id: string
+  nodeId: string
+  round: number
+  decision: WorkflowDecisionKind
+  snapshotId: string | null
+  headSha: string | null
+  note: string | null
+  decidedBy: ActorRef
+  decidedAt: string
+}
+
 export interface WorkflowRunTaskRef {
   id: string
   title: string
@@ -294,6 +318,8 @@ export interface WorkflowRunStep {
   requestChangesTo: string | null
   /** Why a locked step cannot start yet. */
   lockedReason: string | null
+  /** Why an open step cannot move on yet (for example the spec needs another review); null when it can. */
+  blockedReason: string | null
 }
 
 export interface WorkflowRun {
@@ -309,6 +335,8 @@ export interface WorkflowRun {
   graph: WorkflowGraph
   /** Steps in main-path order. */
   steps: WorkflowRunStep[]
+  /** Approvers' decisions, oldest first; never removed. */
+  decisions: WorkflowStepDecision[]
   startedAt: string
   startedBy: ActorRef | null
   updatedAt: string
