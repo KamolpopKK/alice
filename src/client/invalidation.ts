@@ -15,7 +15,7 @@ const LIST_KEYS: Record<string, string[][]> = {
   saved_view: [['saved-views']],
   approval: [['approvals']],
   workflow_template: [['workflow-templates']],
-  workflow_run: [['workflow-runs'], ['task-workflow']],
+  workflow_run: [['workflow-runs'], ['task-workflow'], ['spec-snapshots']],
 }
 
 /**

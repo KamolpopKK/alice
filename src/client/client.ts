@@ -6,7 +6,7 @@ import type { KnowledgeTopic, KnowledgeTopicResult, TopicMutationInput, createKn
 import * as z from 'zod'
 import type { AuthenticationResponseJSON, PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON, RegistrationResponseJSON } from '@simplewebauthn/browser'
 import type { SavedView, createSavedViewInput } from '../shared/saved-views'
-import type { SpecBindingView, SpecFileContent, SpecTree, setSpecBindingInput } from '../shared/product-spec'
+import type { SpecBindingView, SpecDiff, SpecFileContent, SpecSnapshot, SpecSnapshotCheck, SpecTree, setSpecBindingInput } from '../shared/product-spec'
 import type { TaskWorkflow, WorkflowRun, WorkflowTemplate, WorkflowTemplateSummary, WorkflowVersion, createWorkflowTemplateInput, saveWorkflowDraftInput, startWorkflowRunInput } from '../shared/workflows'
 import type {
   ActivityEvent,
@@ -413,6 +413,14 @@ export class AliceClient {
     files: (projectId: string, ref?: string) => this.get<SpecTree>(`/projects/${enc(projectId)}/spec/files`, ref ? { ref } : {}),
     file: (projectId: string, path: string, ref?: string) =>
       this.get<{ file: SpecFileContent }>(`/projects/${enc(projectId)}/spec/file`, ref ? { path, ref } : { path }).then((r) => r.file),
+    /** Spec revisions linked to a workflow run (capability `spec-merge-requests`), newest first. */
+    snapshots: (runId: string) => this.get<{ items: SpecSnapshot[] }>(`/workflow-runs/${enc(runId)}/spec-snapshots`).then((r) => r.items),
+    /** Safe to retry: the same merge request at the same head returns its snapshot (`created: false`). */
+    linkMergeRequest: (runId: string, mergeRequestIid: number) =>
+      this.call<{ snapshot: SpecSnapshot; created: boolean }>('POST', `/workflow-runs/${enc(runId)}/spec-snapshots`, { body: { mergeRequestIid } }),
+    diff: (runId: string, snapshotId: string) => this.get<{ diff: SpecDiff }>(`/workflow-runs/${enc(runId)}/spec-snapshots/${enc(snapshotId)}/diff`).then((r) => r.diff),
+    check: (runId: string, snapshotId: string) =>
+      this.get<{ check: SpecSnapshotCheck }>(`/workflow-runs/${enc(runId)}/spec-snapshots/${enc(snapshotId)}/check`).then((r) => r.check),
   }
 
   /** Saved Tasks views (capability `saved-views`); private to the signed-in human. */

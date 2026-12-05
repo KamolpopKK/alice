@@ -120,6 +120,11 @@ Enums: status `backlog | ready | in_progress | blocked | done | canceled`; prior
   commit (the connected branch by default), with the `commitSha` it was read at.
 - `read_spec_file { projectId, path, ref? }` — one text file; `path` is relative to the spec folder. Cite the
   returned `commitSha`.
+- `link_spec_merge_request { runId, mergeRequestIid }` — record the open merge request that changes the spec
+  as the revision a workflow run reviews; GitLab confirms its commits, and Alice keeps paths and fingerprints
+  only. Retrying at the same head returns the same snapshot.
+- `list_spec_snapshots { runId }` and `get_spec_diff { runId, snapshotId }` — the recorded revisions and the
+  spec diff of one, read from GitLab.
 
 Only readers the workspace owner allowed may use them (`FORBIDDEN` otherwise); `UPSTREAM_UNAVAILABLE` means
 GitLab could not be reached. See [Product Spec](client-api.md#product-spec).

@@ -144,6 +144,19 @@ function readableBinding(ctx: AppContext, actor: Actor, projectId: string): Bind
   return row
 }
 
+/** A reader's view of the project's spec source: where it lives and a checked read-only GitLab reader. */
+export async function openSpecSource(ctx: AppContext, actor: Actor, projectId: string): Promise<{ gitlabProject: string; specPath: string; defaultBranch: string; gitlab: GitLabReader }> {
+  const row = readableBinding(ctx, actor, projectId)
+  const gitlab = reader(ctx, row.credential)
+  await gitlab.requireReadOnly()
+  return { gitlabProject: row.gitlab_project, specPath: row.spec_path, defaultBranch: row.default_branch, gitlab }
+}
+
+/** Whether the actor may read the project's spec (false when none is connected). */
+export function canReadSpec(ctx: AppContext, actor: Actor, projectId: string): boolean {
+  return findBinding(ctx.db, ctx.workspaceId, projectId) !== undefined && isReader(ctx.db, actor, projectId)
+}
+
 async function open(ctx: AppContext, actor: Actor, projectId: string, ref: string | undefined) {
   const row = readableBinding(ctx, actor, projectId)
   const gitlab = reader(ctx, row.credential)

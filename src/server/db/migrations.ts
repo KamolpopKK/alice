@@ -945,6 +945,33 @@ export const MIGRATIONS: Migration[] = [
       ) STRICT;
     `,
   },
+  {
+    version: 33,
+    name: 'workflow_run_spec_snapshots',
+    sql: `
+      -- หลักฐานว่ารีวิวสเปก revision ไหน: MR + base/head commit + path และ fingerprint ก่อน/หลัง
+      -- ไม่เก็บเนื้อหาสเปก (ต้นฉบับอยู่ใน Git); head เดิมของ MR เดิมบันทึกครั้งเดียว
+      CREATE TABLE workflow_run_spec_snapshots (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        run_id TEXT NOT NULL REFERENCES workflow_runs(id),
+        mr_iid INTEGER NOT NULL,
+        mr_title TEXT NOT NULL,
+        mr_url TEXT NOT NULL,
+        mr_draft INTEGER NOT NULL,
+        mr_state TEXT NOT NULL,
+        source_branch TEXT NOT NULL,
+        target_branch TEXT NOT NULL,
+        base_sha TEXT NOT NULL,
+        head_sha TEXT NOT NULL,
+        files TEXT NOT NULL,
+        created_by TEXT REFERENCES actors(id),
+        created_at TEXT NOT NULL,
+        UNIQUE (run_id, mr_iid, head_sha)
+      ) STRICT;
+      CREATE INDEX workflow_run_spec_snapshots_run ON workflow_run_spec_snapshots(run_id, created_at);
+    `,
+  },
 ]
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version

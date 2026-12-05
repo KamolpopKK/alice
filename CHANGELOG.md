@@ -22,6 +22,10 @@
   (`ALICE_GITLAB_URL`, `ALICE_GITLAB_TOKEN_<NAME>`) and chooses who may read; Alice refuses tokens that can
   write. Readers also reach it through the MCP tools `list_spec_files` and `read_spec_file`. Spec content is
   never stored, searched or added to task context. Capability `product-spec`.
+- **Spec review on a Draft MR.** A workflow run links the merge request that changes the spec. GitLab
+  confirms the merge request, its branches and exact commits; Alice records the changed spec files' paths
+  and before/after fingerprints, shows the diff from GitLab, and tells whether the spec still matches the
+  review (pushing only code keeps it current). Capability `spec-merge-requests`.
 
 ## 0.2.14 — 2026-12-02
 

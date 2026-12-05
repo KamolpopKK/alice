@@ -8,6 +8,28 @@ const SCOPE_CACHE_MS = 60_000
 export const MAX_SPEC_FILE_BYTES = 1_000_000
 export const MAX_SPEC_TREE_ENTRIES = 2_000
 
+export interface GitLabMergeRequest {
+  iid: number
+  title: string
+  state: string
+  draft: boolean
+  webUrl: string
+  sourceBranch: string
+  targetBranch: string
+  sameProject: boolean
+  baseSha: string
+  headSha: string
+}
+
+export interface GitLabDiff {
+  oldPath: string
+  newPath: string
+  newFile: boolean
+  deletedFile: boolean
+  renamedFile: boolean
+  diff: string
+}
+
 export interface GitLabTreeEntry {
   path: string
   type: 'blob' | 'tree' | 'commit'
@@ -86,6 +108,49 @@ export class GitLabReader {
     const c = await this.json<{ id: string }>(`projects/${encodeURIComponent(project)}/repository/commits/${encodeURIComponent(ref)}`)
     if (typeof c.id !== 'string' || !/^[0-9a-f]{40,64}$/.test(c.id)) throw unavailable('GitLab sent a commit without an id')
     return c.id
+  }
+
+  /** A merge request as GitLab reports it now, with the exact base and head commits of its diff. */
+  async mergeRequest(project: string, iid: number): Promise<GitLabMergeRequest> {
+    const mr = await this.json<{
+      iid: number
+      title: string
+      state: string
+      draft?: boolean
+      work_in_progress?: boolean
+      web_url: string
+      source_branch: string
+      target_branch: string
+      source_project_id: number
+      target_project_id: number
+      sha?: string | null
+      diff_refs?: { base_sha?: string | null; head_sha?: string | null } | null
+    }>(`projects/${encodeURIComponent(project)}/merge_requests/${iid}`)
+    const baseSha = mr.diff_refs?.base_sha
+    const headSha = mr.diff_refs?.head_sha ?? mr.sha
+    if (!baseSha || !headSha) throw unavailable('GitLab has not prepared this merge request’s diff yet')
+    return {
+      iid: mr.iid,
+      title: mr.title,
+      state: mr.state,
+      draft: Boolean(mr.draft ?? mr.work_in_progress),
+      webUrl: mr.web_url,
+      sourceBranch: mr.source_branch,
+      targetBranch: mr.target_branch,
+      sameProject: mr.source_project_id === mr.target_project_id,
+      baseSha,
+      headSha,
+    }
+  }
+
+  /** The direct diff between two commits. */
+  async compare(project: string, from: string, to: string): Promise<GitLabDiff[]> {
+    const q = new URLSearchParams({ from, to, straight: 'true' })
+    const res = await this.json<{ diffs?: Array<{ old_path: string; new_path: string; new_file: boolean; deleted_file: boolean; renamed_file: boolean; diff: string }> }>(
+      `projects/${encodeURIComponent(project)}/repository/compare?${q}`,
+    )
+    if (!Array.isArray(res.diffs)) throw unavailable('GitLab sent a comparison that could not be read')
+    return res.diffs.map((d) => ({ oldPath: d.old_path, newPath: d.new_path, newFile: d.new_file, deletedFile: d.deleted_file, renamedFile: d.renamed_file, diff: d.diff ?? '' }))
   }
 
   /** Every entry under a folder at one commit, paging until done. */
