@@ -221,3 +221,36 @@ test('Help in the account menu and the palette opens a short guided tour', async
   await expect(page.getByRole('dialog', { name: 'Everything starts in the sidebar' })).toBeVisible()
   await page.keyboard.press('Escape')
 })
+
+test('an open menu leaves no focusable content inside the hidden page, and keyboard use is unchanged', async ({ app, owner, page }) => {
+  void owner
+  await signIn(page, app)
+  const account = page.getByRole('button', { name: /^Account: / })
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme })
+    await account.focus()
+    await page.keyboard.press('Enter')
+    const menu = page.getByRole('menu')
+    await expect(menu).toBeVisible()
+    await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running'))
+    const axe = await new AxeBuilder({ page }).withRules(['aria-hidden-focus']).analyze()
+    expect(axe.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([])
+    // ส่วนที่ถูกซ่อนต้องกดถึงไม่ได้ ทั้ง Tab และ focus() ตรง ๆ
+    expect(await page.evaluate(() => {
+      const link = document.querySelector<HTMLElement>('.shell-sidebar a')
+      link?.focus()
+      return document.activeElement === link
+    })).toBe(false)
+    // คีย์บอร์ดเหมือนเดิม: ลูกศรเลื่อนในเมนู และ Escape ปิดแล้วคืนโฟกัสให้ปุ่ม
+    const first = page.getByRole('menuitem').first()
+    await expect(first).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    await expect(first).not.toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(menu).toBeHidden()
+    await expect(account).toBeFocused()
+    // ปิดแล้วหน้ากลับมาใช้ได้ตามปกติ
+    expect(await page.locator('[inert]').count()).toBe(0)
+    await expect(page.getByRole('navigation').first().getByRole('link').first()).toBeVisible()
+  }
+})
