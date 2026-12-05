@@ -46,6 +46,10 @@ const PLAN_VERBS: Record<string, (d: Record<string, unknown>) => string> = {
   'workflow_template.published': (d) => `published version ${String(d.version)} of workflow template “${String(d.name)}”`,
   'workflow_template.publishers_changed': () => 'changed who can publish a workflow template',
   'workflow.started': (d) => `started workflow “${String(d.templateName)}” (version ${String(d.version)})`,
+  'project.spec_connected': () => 'connected the Product Spec',
+  'project.spec_updated': () => 'changed the Product Spec connection',
+  'project.spec_disconnected': () => 'disconnected the Product Spec',
+  'workflow_run.spec_linked': (d) => `linked merge request !${String(d.mergeRequestIid)} as the spec revision to review`,
 }
 
 export function describeActivity(event: ActivityEvent): string {

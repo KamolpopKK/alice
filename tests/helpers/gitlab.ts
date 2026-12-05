@@ -18,7 +18,21 @@ export interface FakeGitLab {
 /** A commit: its files by full repository path. */
 export type FakeCommit = Record<string, string>
 
+export interface FakeMergeRequest {
+  title: string
+  state?: string
+  draft?: boolean
+  sourceBranch: string
+  targetBranch: string
+  /** A fork when false. */
+  sameProject?: boolean
+  baseSha: string
+  headSha: string
+}
+
 export interface FakeGitLabOptions {
+  /** project path → IID → merge request (mutable: tests may move the head). */
+  mergeRequests?: Record<string, Record<number, FakeMergeRequest>>
   /** Tokens and their scopes. */
   tokens: Record<string, string[]>
   /** project path → ref (branch/tag) → commit sha. */
@@ -59,6 +73,40 @@ export async function startFakeGitLab(options: FakeGitLabOptions): Promise<FakeG
     if (rest[0] === 'repository' && rest[1] === 'commits' && rest[2]) {
       const sha = commitFor(decodeURIComponent(rest[2]))
       return sha ? send(200, { id: sha }) : send(404, { message: '404 Commit Not Found' })
+    }
+    if (rest[0] === 'merge_requests' && rest[1]) {
+      const mr = options.mergeRequests?.[project]?.[Number(rest[1])]
+      if (!mr) return send(404, { message: '404 Not found' })
+      return send(200, {
+        iid: Number(rest[1]),
+        title: mr.title,
+        state: mr.state ?? 'opened',
+        draft: mr.draft ?? true,
+        web_url: `https://gitlab.example.test/${project}/-/merge_requests/${rest[1]}`,
+        source_branch: mr.sourceBranch,
+        target_branch: mr.targetBranch,
+        source_project_id: mr.sameProject === false ? 99 : 7,
+        target_project_id: 7,
+        sha: mr.headSha,
+        diff_refs: { base_sha: mr.baseSha, head_sha: mr.headSha, start_sha: mr.baseSha },
+      })
+    }
+    if (rest[0] === 'repository' && rest[1] === 'compare') {
+      const from = options.commits[url.searchParams.get('from') ?? '']
+      const to = options.commits[url.searchParams.get('to') ?? '']
+      if (!from || !to) return send(404, { message: '404 Not found' })
+      const paths = [...new Set([...Object.keys(from), ...Object.keys(to)])].sort()
+      const diffs = paths
+        .filter((p) => from[p] !== to[p])
+        .map((p) => ({
+          old_path: p,
+          new_path: p,
+          new_file: !(p in from),
+          deleted_file: !(p in to),
+          renamed_file: false,
+          diff: `@@ -1 +1 @@\n-${(from[p] ?? '').split('\n')[0]}\n+${(to[p] ?? '').split('\n')[0]}\n`,
+        }))
+      return send(200, { commits: [], diffs })
     }
     if (rest[0] === 'repository' && rest[1] === 'tree') {
       const sha = commitFor(url.searchParams.get('ref'))

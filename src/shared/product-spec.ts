@@ -81,3 +81,69 @@ export interface SpecFileContent {
   commitSha: string
   content: string
 }
+
+// ---- Draft MR ↔ spec revision (capability `spec-merge-requests`) ----
+
+export const linkSpecMergeRequestInput = z.object({ mergeRequestIid: z.coerce.number().int().min(1).max(1_000_000_000) }).strict()
+
+export const SPEC_FILE_CHANGES = ['added', 'modified', 'deleted', 'renamed'] as const
+export type SpecFileChange = (typeof SPEC_FILE_CHANGES)[number]
+
+/** One spec file the merge request changes; fingerprints are `sha256:<hex>` of the content, null when absent. */
+export interface SpecSnapshotFile {
+  path: string
+  previousPath: string | null
+  change: SpecFileChange
+  before: string | null
+  after: string | null
+}
+
+export interface SpecMergeRequestRef {
+  iid: number
+  title: string
+  webUrl: string
+  draft: boolean
+  state: string
+  sourceBranch: string
+  targetBranch: string
+}
+
+/** What a reviewer reviewed: the merge request, its exact base/head commits and the spec files' fingerprints. */
+export interface SpecSnapshot {
+  id: string
+  runId: string
+  mergeRequest: SpecMergeRequestRef
+  baseSha: string
+  headSha: string
+  files: SpecSnapshotFile[]
+  createdAt: string
+  createdBy: ActorRef | null
+}
+
+export const SPEC_SNAPSHOT_CHECKS = ['current', 'changed', 'unverifiable'] as const
+export type SpecSnapshotCheckStatus = (typeof SPEC_SNAPSHOT_CHECKS)[number]
+
+/**
+ * The snapshot compared with the merge request on GitLab now. `current` also when only code changed;
+ * `changed` names the spec files that differ; `unverifiable` when GitLab could not confirm it.
+ */
+export interface SpecSnapshotCheck {
+  status: SpecSnapshotCheckStatus
+  headSha: string | null
+  changedPaths: string[]
+  message: string
+}
+
+export interface SpecDiffFile {
+  path: string
+  previousPath: string | null
+  change: SpecFileChange
+  diff: string
+}
+
+export interface SpecDiff {
+  snapshotId: string
+  baseSha: string
+  headSha: string
+  files: SpecDiffFile[]
+}

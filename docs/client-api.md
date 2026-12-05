@@ -19,7 +19,7 @@ validation, actor attribution, activity history and live invalidation are identi
   "serverVersion": "0.2.0",
   "publicUrl": "https://alice.example.com",
   "clientApi": { "current": 1, "minimum": 1, "prefix": "/client/v1" },
-  "capabilities": ["projects", "tasks", "documents", "comments", "relationships", "activity", "search", "admin", "idempotency", "events.resume", "device-auth", "client-sessions", "task-pads", "saved-views", "project-planning", "approvals", "workflow-templates", "workflow-runs", "product-spec"],
+  "capabilities": ["projects", "tasks", "documents", "comments", "relationships", "activity", "search", "admin", "idempotency", "events.resume", "device-auth", "client-sessions", "task-pads", "saved-views", "project-planning", "approvals", "workflow-templates", "workflow-runs", "product-spec", "spec-merge-requests"],
   "events": { "retentionHours": 24, "maxReplay": 1000 }
 }
 ```
@@ -73,6 +73,7 @@ All routes are below `/client/v1`. Bodies and queries use the shared zod schemas
 | Workflow templates | `GET/POST /projects/:id/workflow-templates`, `GET /workflow-templates/:id`, `PUT /workflow-templates/:id/draft`, `POST /workflow-templates/:id/publish`, `GET /workflow-templates/:id/versions/:version`, `PUT /workflow-templates/:id/publishers`; see [Workflow templates](#workflow-templates) |
 | Workflow runs | `GET/POST /workflow-templates/:id/runs`, `GET /workflow-runs/:id`, `GET /tasks/:id/workflow`; see [Workflow runs](#workflow-runs) |
 | Product Spec | `GET/PUT/DELETE /projects/:id/spec-binding`, `GET /projects/:id/spec/files`, `GET /projects/:id/spec/file`; see [Product Spec](#product-spec) |
+| Spec merge requests | `GET/POST /workflow-runs/:id/spec-snapshots`, `GET /workflow-runs/:id/spec-snapshots/:snapshotId/diff`, `GET …/check`; see [Spec merge requests](#spec-merge-requests) |
 
 Lists use keyset pagination: `{ items, nextCursor }`. Pass `cursor=<nextCursor>` until it is `null`. `limit`
 is between 1 and 200. Resource ids are opaque server-generated strings; client-supplied ids are never accepted.
@@ -306,6 +307,34 @@ backups or logs.
 - **Activity.** `project.spec_connected`, `project.spec_updated` and `project.spec_disconnected` on the
   project, with the GitLab project, folder, branch, credential name and reader changes. Clients refetch on
   `project` events.
+
+## Spec merge requests
+
+Capability `spec-merge-requests`. A workflow run records which spec revision it reviews by linking a merge
+request of the project's spec repository. Only spec readers (see [Product Spec](#product-spec)) use these
+routes; everyone else gets `FORBIDDEN`.
+
+- **Linking.** `POST /workflow-runs/:id/spec-snapshots` takes `{ mergeRequestIid }`. The server asks GitLab
+  for the merge request itself, so the project, branches and commits come from GitLab, never from the
+  client.
+  - The run must be active, and the merge request open (`INVALID_STATE`).
+  - The merge request must come from a branch of the spec repository, not a fork, and target the spec's
+    branch (`VALIDATION_ERROR`). An unknown merge request answers `NOT_FOUND`.
+  - The answer is a snapshot: the merge request (IID, title, URL, draft, state, source and target branch),
+    its exact `baseSha` and `headSha`, and for each spec file it changes the path (relative to the spec
+    folder), the change (`added`, `modified`, `deleted`, `renamed`) and `sha256:` fingerprints of the content
+    before and after. Spec content is not stored; the source stays in Git.
+  - Linking the same merge request at the same head answers `200 { snapshot, created: false }`. A new head
+    adds a new snapshot (`201`) and keeps the older ones as history.
+- **Reading.** `GET /workflow-runs/:id/spec-snapshots` lists snapshots, newest first.
+  `GET …/:snapshotId/diff` returns the spec files' diff between the snapshot's base and head, read from GitLab
+  each time.
+- **Checking.** `GET …/:snapshotId/check` compares the snapshot with the merge request on GitLab now:
+  `current` when the head is the same or only files outside the spec folder changed, `changed` with
+  `changedPaths` when a spec file differs, and `unverifiable` when GitLab cannot confirm it. `unverifiable`
+  never counts as current.
+- **Activity.** `workflow_run.spec_linked` on the run, with the merge request IID, base and head commits and
+  the number of spec files, never their paths or content.
 
 ## Saved views
 

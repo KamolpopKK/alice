@@ -9,6 +9,7 @@ import { ActorBadge, formatDate } from '../components/ui'
 import { useCapability } from '../hooks'
 import { errorText } from '../tasks/TaskDetail'
 import { Badge, Banner, Button, FieldMessage, Icon, SelectField, Skeleton, Table, type Tone } from '../ui'
+import { SpecReview } from '../spec/SpecReview'
 import { Canvas, type Selection } from './Canvas'
 import './workflows.css'
 
@@ -186,6 +187,7 @@ export function WorkflowRunPage() {
           </tbody>
         </Table>
       </section>
+      <SpecReview run={r} />
     </div>
   )
 }

@@ -1,9 +1,10 @@
 import type { FastifyInstance } from 'fastify'
 import * as z from 'zod'
 import { idSchema } from '../../shared/contracts'
-import { listSpecFilesInput, readSpecFileInput, setSpecBindingInput } from '../../shared/product-spec'
+import { linkSpecMergeRequestInput, listSpecFilesInput, readSpecFileInput, setSpecBindingInput } from '../../shared/product-spec'
 import type { AppContext } from '../context'
 import { getSpecBinding, listSpecFiles, readSpecFile, removeSpecBinding, setSpecBinding } from '../domain/product-spec'
+import { checkSpecSnapshot, getSpecDiff, linkSpecMergeRequest, listSpecSnapshots } from '../domain/spec-snapshots'
 import { requireAuth } from './auth'
 import { parse } from './validate'
 
@@ -16,4 +17,20 @@ export function registerSpecRoutes(app: FastifyInstance, ctx: AppContext): void 
   app.delete('/projects/:id/spec-binding', async (req) => removeSpecBinding(ctx, requireAuth(req), parse(idParam, req.params).id))
   app.get('/projects/:id/spec/files', async (req) => listSpecFiles(ctx, requireAuth(req), parse(idParam, req.params).id, parse(listSpecFilesInput, req.query)))
   app.get('/projects/:id/spec/file', async (req) => ({ file: await readSpecFile(ctx, requireAuth(req), parse(idParam, req.params).id, parse(readSpecFileInput, req.query)) }))
+
+  // ---- Draft MR ↔ spec revision (capability `spec-merge-requests`) ----
+  const snapshotParams = z.object({ id: idSchema, snapshotId: idSchema })
+  app.get('/workflow-runs/:id/spec-snapshots', async (req) => ({ items: await listSpecSnapshots(ctx, requireAuth(req), parse(idParam, req.params).id) }))
+  app.post('/workflow-runs/:id/spec-snapshots', async (req, reply) => {
+    const result = await linkSpecMergeRequest(ctx, requireAuth(req), parse(idParam, req.params).id, parse(linkSpecMergeRequestInput, req.body).mergeRequestIid)
+    return reply.status(result.created ? 201 : 200).send(result)
+  })
+  app.get('/workflow-runs/:id/spec-snapshots/:snapshotId/diff', async (req) => {
+    const { id, snapshotId } = parse(snapshotParams, req.params)
+    return { diff: await getSpecDiff(ctx, requireAuth(req), id, snapshotId) }
+  })
+  app.get('/workflow-runs/:id/spec-snapshots/:snapshotId/check', async (req) => {
+    const { id, snapshotId } = parse(snapshotParams, req.params)
+    return { check: await checkSpecSnapshot(ctx, requireAuth(req), id, snapshotId) }
+  })
 }
