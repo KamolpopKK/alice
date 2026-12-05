@@ -87,7 +87,20 @@ These compositions are shared so that every area behaves the same way.
   and Edit with the rich text / Markdown editor, the Markdown bridge, in-memory drafts and the shared
   leave dialog (`documents/leave.tsx`). The app uses a React Router data router so `useBlocker` can
   guard unsaved drafts. Behaviour: [document-authoring.md](document-authoring.md).
-- **Project Detail.** Tabs for Overview, Tasks, Documents and Activity; the tab is in the URL (`?tab=`).
+- **Project Detail.** Tabs for Overview, Tasks, Documents, Knowledge, Workflows and Activity; the tab is in
+  the URL (`?tab=`). Knowledge and Workflows appear only when the server has the capability.
+- **Workflow Builder** (`src/web/workflows/`, `/projects/:id/workflows/:templateId`). A canvas, a settings
+  panel and a "Steps in order" list edit one draft. Every gesture has a keyboard way:
+  - Drag a node to move it, or focus it and use the arrow keys (Shift moves further).
+  - Drag from a node's handle to another node to connect them, as **Next step** or **Request changes**
+    (chosen above the canvas). With the keyboard, press Enter on the handle, then Enter on the target node;
+    Escape cancels. The settings panel also sets both connections with selects.
+  - The list adds, inserts, moves and removes steps.
+
+  Edits share one set of pure functions (`graph-edit.ts`) and are checked with the server's rules
+  (`workflowGraphIssues`). Problems are listed above the canvas, and the nodes and connections they
+  name are marked with "Fix" and a dashed outline, not by colour alone. Saving sends the draft revision
+  it started from; Publish needs a saved draft without problems and asks for confirmation.
 - **Settings** (`src/web/settings/`). Categories show as a list beside the detail, or as list then
   detail with Back on narrow screens. A category appears only where it applies: Devices & Sessions on
   Remote, Workspaces in Desktop, Administration for Remote owners. The server still checks every

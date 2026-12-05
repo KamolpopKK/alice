@@ -128,7 +128,7 @@ export function LeaveDialogHost() {
   }
   return (
     <Dialog open={request !== null} onOpenChange={(open) => !open && answer(false)} title="Discard unsaved changes?">
-      <p>You have changes to a document that are not saved. If you {request?.action ?? 'continue'}, they will be lost.</p>
+      <p>You have changes that are not saved. If you {request?.action ?? 'continue'}, they will be lost.</p>
       <div className="resource-actions">
         <Button variant="primary" data-autofocus onClick={() => answer(false)}>
           Stay and keep editing

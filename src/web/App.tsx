@@ -24,6 +24,7 @@ import { SettingsPage } from './settings/SettingsPage'
 import { AgentsPage } from './pages/AgentsPage'
 import { SearchPage } from './pages/SearchPage'
 import { ProjectDetailPage } from './pages/ProjectDetailPage'
+import { WorkflowBuilderPage } from './workflows/WorkflowBuilderPage'
 import { ProjectsPage } from './pages/ProjectsPage'
 import { NewTaskPage } from './pages/NewTaskPage'
 import { TaskDetailPage } from './tasks/TaskPanel'
@@ -88,6 +89,7 @@ export function AppRoutes() {
         <Route path="activity" element={<ActivityPage />} />
         <Route path="projects" element={<ProjectsPage />} />
         <Route path="projects/:id" element={<ProjectDetailPage />} />
+        <Route path="projects/:id/workflows/:templateId" element={<WorkflowBuilderPage />} />
         <Route path="tasks/new" element={<NewTaskPage />} />
         <Route path="tasks/:id" element={<TaskDetailPage />} />
         <Route path="device" element={<DevicePage />} />
