@@ -116,3 +116,20 @@
   max-height: 320px;
   overflow: auto;
 }
+.publish-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--ui-space-1) var(--ui-space-3);
+  margin: 0;
+}
+.publish-facts dd {
+  margin: 0;
+}
+.publish-commits {
+  margin: 0;
+  padding-left: var(--ui-space-5);
+  display: grid;
+  gap: var(--ui-space-1);
+  max-height: 240px;
+  overflow: auto;
+}

@@ -13,6 +13,11 @@
 - **Commit only the files you confirm, on Alice Desktop.** From the checkout panel, review each changed
   file's diff, pick files and write a message. Alice checks the branch, HEAD and each file's content again
   before committing, commits only the picked files (other staged changes stay staged) and never pushes.
+- **Publish for review from Alice Desktop.** Shows the remote, source and target branches and every commit
+  to be pushed. A new branch needs a title and description and opens a Draft merge request with GitLab
+  push options under your own Git credentials; an existing merge request is reused without changing its
+  text. The push is re-checked, fast-forward only and never merges; when the push succeeds but the merge
+  request cannot be confirmed, Alice offers GitLab's prefilled page instead of pushing again.
 - **Workflow templates in the Client API.** A project can keep workflow templates: a draft graph of steps
   (who does each one, the skill it uses, the evidence it needs and who approves it) and published versions
   that never change. Publishing checks that the graph has one main path from Start to End, reaches every

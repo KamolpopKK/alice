@@ -47,6 +47,8 @@
     "allow-checkout-unbind",
     "allow-checkout-status",
     "allow-checkout-commit-preview",
-    "allow-checkout-commit"
+    "allow-checkout-commit",
+    "allow-checkout-publish-preview",
+    "allow-checkout-publish"
   ]
 }
