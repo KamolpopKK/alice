@@ -20,7 +20,7 @@ React UI (WebView)  ──invoke──▶  Rust core (src-tauri)  ──HTTPS─
   - Task Pad capture: `capture_take`, `shortcuts_get`, `shortcuts_set`, `shortcuts_reset`;
   - unsaved documents: `editor_dirty_set`, `editor_leave_reply` (main window only);
   - spec checkout on this Mac: `checkout_bind`, `checkout_unbind`, `checkout_status`, `checkout_commit_preview`,
-    `checkout_commit`;
+    `checkout_commit`, `checkout_publish_preview`, `checkout_publish`;
   - `app_info`.
 
   None of these return a credential. `api_request` refuses device and refresh endpoints, path tricks, and any
@@ -210,6 +210,26 @@ deleted, renamed). Pick the files, write a commit message (required) and confirm
   hooks and your Git identity and signing settings apply as usual; a rejected commit changes nothing.
 - **Never pushed.** Committing does not push, fetch or open a merge request. Files with merge conflicts are
   listed but cannot be picked.
+
+### Publish for review
+
+**Publish for review…** appears when the branch has commits the remote lacks. It shows the remote, the
+source and target branches and **every commit the push adds**, then asks you to confirm.
+
+- **A new merge request needs a title and a description.** The push asks GitLab to open it as a Draft with
+  push options (`merge_request.create`, `merge_request.draft`, `merge_request.target`, `merge_request.title`,
+  `merge_request.description`). It uses your own Git credentials on this Mac; Alice adds no GitLab token.
+  Line breaks in the description are sent as `<br>`, because push options are single lines.
+- **An existing merge request is reused.** When GitLab (through Alice, read-only) already shows an open
+  merge request from the branch, the push only updates the branch; its title and description stay as they
+  are. If Alice cannot check, nothing is pushed.
+- **Checked again, never forced.** The branch, HEAD and the remote branch must still be what you reviewed,
+  and the checkout must be the project's spec repository. The push is a plain fast-forward push of the
+  reviewed commit: no force, no upstream change, and it never merges. If the remote has commits you don't
+  have, pull them first.
+- **Push went through, merge request did not.** Alice says the push succeeded and that the merge request is
+  not confirmed. **Open merge request on GitLab** opens GitLab's prefilled page in your browser and **Check
+  again** looks for it; neither pushes again.
 
 ## Reading documents
 

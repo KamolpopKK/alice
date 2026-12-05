@@ -369,3 +369,17 @@ pub async fn checkout_commit(core: CoreState<'_>, profile: String, project_id: S
     let core = Arc::clone(&core);
     core.checkout_commit(&profile, &project_id, input).await
 }
+
+/// Remote, branch and every commit a push would publish, plus any merge request that already exists.
+#[tauri::command]
+pub async fn checkout_publish_preview(core: CoreState<'_>, profile: String, project_id: String) -> Result<crate::checkout::PublishPreview> {
+    let core = Arc::clone(&core);
+    core.checkout_publish_preview(&profile, &project_id).await
+}
+
+/// Pushes the confirmed commits (never forced) and opens a Draft MR only when none exists. Never merges.
+#[tauri::command]
+pub async fn checkout_publish(core: CoreState<'_>, profile: String, project_id: String, input: crate::checkout::PublishInput) -> Result<Value> {
+    let core = Arc::clone(&core);
+    core.checkout_publish(&profile, &project_id, input).await
+}

@@ -140,6 +140,30 @@ export interface CommitInput {
   files: Array<{ path: string; fingerprint: string | null }>
 }
 
+/** What a push would publish, and any merge request that already exists for the branch. */
+export interface PublishPreview {
+  path: string
+  remote: string
+  remoteProject: string | null
+  branch: string
+  headSha: string
+  remoteHeadSha: string | null
+  commits: Array<{ sha: string; subject: string; author: string; date: string }>
+  commitsTotal: number
+  targetBranch: string | null
+  mergeRequest: CheckoutStatus['mergeRequests'][number] | null
+}
+
+export interface PublishResult {
+  pushed: true
+  branch: string
+  pushedSha: string
+  mergeRequest: CheckoutStatus['mergeRequests'][number] | null
+  reused: boolean
+  /** GitLab's prefilled page when the push went through but no merge request could be confirmed. */
+  newMergeRequestUrl: string | null
+}
+
 export const isNativeError = (e: unknown): e is NativeError => typeof e === 'object' && e !== null && 'code' in e && 'message' in e
 
 export const native = {
@@ -193,6 +217,12 @@ export const native = {
   checkoutCommitPreview: (profile: string, projectId: string) => invoke<CommitPreview>('checkout_commit_preview', { profile, projectId }),
   checkoutCommit: (profile: string, projectId: string, input: CommitInput) =>
     invoke<{ commitSha: string; branch: string; files: string[] }>('checkout_commit', { profile, projectId, input }),
+  checkoutPublishPreview: (profile: string, projectId: string) => invoke<PublishPreview>('checkout_publish_preview', { profile, projectId }),
+  checkoutPublish: (
+    profile: string,
+    projectId: string,
+    input: { branch: string; headSha: string; remoteHeadSha: string | null; targetBranch: string; title: string | null; description: string | null },
+  ) => invoke<PublishResult>('checkout_publish', { profile, projectId, input }),
   editorLeaveReply: (requestId: string, discard: boolean) => invoke<void>('editor_leave_reply', { input: { requestId, discard } }),
   onEditorLeaveRequested: (fn: (e: { requestId: string; action: 'close' | 'exit' }) => void): Promise<UnlistenFn> =>
     listen<{ requestId: string; action: 'close' | 'exit' }>('alice://editor-leave-requested', (e) => fn(e.payload)),

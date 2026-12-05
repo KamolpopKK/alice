@@ -786,6 +786,101 @@ impl Core {
         tokio::task::spawn_blocking(move || crate::checkout::commit_selected(&path, &input)).await.map_err(|_| NativeError::new("CHECKOUT_ERROR", "The commit could not be made"))?
     }
 
+    /// The project's spec repository and default branch, as the server reports them to this person.
+    async fn spec_source(&self, profile: &str, project_id: &str) -> Result<(String, String)> {
+        let res = self.api_request(profile, "GET", &format!("/projects/{project_id}/spec-binding"), &[], None, &HashMap::new()).await?;
+        if !(200..300).contains(&res.status) {
+            return Err(server_error(&res));
+        }
+        let b = &res.data["binding"];
+        match (b["gitlabProject"].as_str(), b["defaultBranch"].as_str()) {
+            (Some(p), Some(d)) => Ok((p.to_string(), d.to_string())),
+            _ => Err(NativeError::new("SPEC_NOT_READABLE", "Connect the project's Product Spec, and make sure you may read it, before publishing")),
+        }
+    }
+
+    /// Open merge requests from a branch, read from GitLab by the server. Errors when it can't be checked.
+    async fn open_merge_requests(&self, profile: &str, project_id: &str, branch: &str) -> Result<Vec<crate::checkout::MergeRequestRef>> {
+        let res = self.api_request(profile, "GET", &format!("/projects/{project_id}/spec/branch"), &[("branch".to_string(), branch.to_string())], None, &HashMap::new()).await?;
+        if !(200..300).contains(&res.status) {
+            return Err(server_error(&res));
+        }
+        Ok(crate::checkout::merge_requests_from(&res.data["branch"]))
+    }
+
+    fn same_repository(remote: Option<&str>, spec: &str) -> Result<()> {
+        match remote {
+            Some(r) if r.eq_ignore_ascii_case(spec) => Ok(()),
+            Some(r) => Err(NativeError::new("CHECKOUT_OTHER_REPOSITORY", format!("This checkout pushes to {r}, but the project's spec lives in {spec}"))),
+            None => Err(NativeError::new("CHECKOUT_OTHER_REPOSITORY", format!("This checkout's remote is not the project's spec repository ({spec})"))),
+        }
+    }
+
+    /// What publishing would push, and whether a merge request already exists for the branch.
+    pub async fn checkout_publish_preview(&self, profile: &str, project_id: &str) -> Result<crate::checkout::PublishPreview> {
+        let path = self.bound_checkout(profile, project_id)?;
+        let (spec, default_branch) = self.spec_source(profile, project_id).await?;
+        let mut preview = tokio::task::spawn_blocking(move || crate::checkout::publish_preview(&path, crate::checkout::REMOTE_TIMEOUT))
+            .await
+            .map_err(|_| NativeError::new("CHECKOUT_ERROR", "The checkout could not be read"))??;
+        Self::same_repository(preview.remote_project.as_deref(), &spec)?;
+        if preview.remote_head_sha.is_some() {
+            preview.merge_request = self.open_merge_requests(profile, project_id, &preview.branch).await?.into_iter().next();
+        }
+        preview.target_branch = Some(preview.merge_request.as_ref().map(|m| m.target_branch.clone()).unwrap_or(default_branch));
+        Ok(preview)
+    }
+
+    /// Pushes what the person confirmed (no force), then confirms the merge request on GitLab. When the push
+    /// went through but no merge request can be confirmed, says so and offers GitLab's page instead of pushing again.
+    pub async fn checkout_publish(&self, profile: &str, project_id: &str, input: crate::checkout::PublishInput) -> Result<Value> {
+        let path = self.bound_checkout(profile, project_id)?;
+        let (spec, _) = self.spec_source(profile, project_id).await?;
+        // ตรวจ MR ที่มีอยู่ก่อนทุกครั้ง: มีแล้วใช้ตัวเดิม ไม่ขอเปิดใหม่และไม่แก้ข้อความ
+        let existing = if input.remote_head_sha.is_some() { self.open_merge_requests(profile, project_id, &input.branch).await?.into_iter().next() } else { None };
+        let check_path = path.clone();
+        let remote_project = tokio::task::spawn_blocking(move || crate::checkout::inspect_local(&check_path).ok().and_then(|l| l.remote_project.map(|p| (p, l.remote_name))))
+            .await
+            .ok()
+            .flatten();
+        Self::same_repository(remote_project.as_ref().map(|(p, _)| p.as_str()), &spec)?;
+        let push_input = input.clone();
+        let push_path = path.clone();
+        let has_mr = existing.is_some();
+        let pushed = tokio::task::spawn_blocking(move || crate::checkout::publish(&push_path, &push_input, has_mr, crate::checkout::REMOTE_TIMEOUT))
+            .await
+            .map_err(|_| NativeError::new("PUSH_FAILED", "The push could not be run"))??;
+        let mut mr = existing.clone();
+        if mr.is_none() {
+            for attempt in 0..5 {
+                if attempt > 0 {
+                    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                }
+                if let Ok(found) = self.open_merge_requests(profile, project_id, &input.branch).await {
+                    if let Some(first) = found.into_iter().next() {
+                        mr = Some(first);
+                        break;
+                    }
+                }
+            }
+        }
+        let new_url = if mr.is_none() {
+            remote_project.as_ref().and_then(|(_, name)| name.clone()).and_then(|name| crate::checkout::checkout_remote_url(&path, &name)).and_then(|url| {
+                crate::checkout::new_merge_request_url(&url, &spec, &input.branch, &input.target_branch, input.title.as_deref().unwrap_or(""), input.description.as_deref().unwrap_or(""))
+            })
+        } else {
+            None
+        };
+        Ok(json!({
+            "pushed": true,
+            "branch": pushed.branch,
+            "pushedSha": pushed.pushed_sha,
+            "mergeRequest": mr,
+            "reused": existing.is_some(),
+            "newMergeRequestUrl": new_url,
+        }))
+    }
+
     /// The bound checkout's state from Git, with GitLab's branch head and merge requests from the server.
     /// The server receives the branch name only.
     pub async fn checkout_status(&self, profile: &str, project_id: &str) -> Result<Option<crate::checkout::CheckoutStatus>> {

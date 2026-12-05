@@ -5,6 +5,8 @@ import type { Project } from '../../shared/contracts'
 import { native, type CheckoutStage, type CheckoutStatus } from '../desktop/native'
 import { errorText } from '../tasks/TaskDetail'
 import { CommitReview } from './CommitReview'
+import { PublishOutcome, PublishReview } from './PublishReview'
+import type { PublishResult } from '../desktop/native'
 import { Badge, Banner, Button, ConfirmDialog, Skeleton, TextField, type Tone } from '../ui'
 
 const STAGES: Record<CheckoutStage, { label: string; tone: Tone }> = {
@@ -97,6 +99,8 @@ export function LocalCheckout({ project }: { project: Project }) {
   const [confirming, setConfirming] = useState(false)
   const [committing, setCommitting] = useState(false)
   const [committed, setCommitted] = useState<string | null>(null)
+  const [publishing, setPublishing] = useState(false)
+  const [published, setPublished] = useState<PublishResult | null>(null)
   const bind = useMutation({
     mutationFn: () => native.checkoutBind(profile.data!, project.id, folder),
     onSuccess: () => {
@@ -134,6 +138,19 @@ export function LocalCheckout({ project }: { project: Project }) {
           <code>{committed.slice(0, 8)}</code> is on your branch on this Mac. It is not pushed.
         </Banner>
       )}
+      {published && <PublishOutcome result={published} onCheck={() => void status.refetch()} />}
+      {publishing && profile.data && (
+        <PublishReview
+          profile={profile.data}
+          projectId={project.id}
+          onCancel={() => setPublishing(false)}
+          onDone={(r) => {
+            setPublishing(false)
+            setPublished(r)
+            void qc.invalidateQueries({ queryKey: key })
+          }}
+        />
+      )}
       {committing && profile.data && (
         <CommitReview
           profile={profile.data}
@@ -168,6 +185,17 @@ export function LocalCheckout({ project }: { project: Project }) {
             {!committing && (status.data?.changesTotal ?? 0) > 0 && (
               <Button variant="primary" onClick={() => setCommitting(true)}>
                 Review and commit…
+              </Button>
+            )}
+            {!publishing && !committing && (status.data?.unpushed ?? 0) > 0 && (
+              <Button
+                variant={(status.data?.changesTotal ?? 0) > 0 ? 'secondary' : 'primary'}
+                onClick={() => {
+                  setPublished(null)
+                  setPublishing(true)
+                }}
+              >
+                Publish for review…
               </Button>
             )}
             <Button icon={RefreshCw} onClick={() => void status.refetch()} disabled={status.isFetching}>

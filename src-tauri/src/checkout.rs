@@ -229,7 +229,7 @@ pub fn remote_project(url: &str) -> Option<String> {
 }
 
 /// The checkout without asking any remote.
-fn inspect_local(folder: &Path) -> Result<LocalCheckout> {
+pub fn inspect_local(folder: &Path) -> Result<LocalCheckout> {
     inspect_with(folder, None)
 }
 
@@ -339,6 +339,22 @@ pub struct ServerView {
     pub branch: Option<std::result::Result<Value, String>>,
 }
 
+/// Open merge requests from the server's `/spec/branch` answer.
+pub fn merge_requests_from(v: &Value) -> Vec<MergeRequestRef> {
+    v["mergeRequests"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|mr| MergeRequestRef {
+            iid: mr["iid"].as_u64().unwrap_or_default(),
+            title: mr["title"].as_str().unwrap_or_default().to_string(),
+            web_url: mr["webUrl"].as_str().unwrap_or_default().to_string(),
+            draft: mr["draft"].as_bool().unwrap_or(false),
+            target_branch: mr["targetBranch"].as_str().unwrap_or_default().to_string(),
+        })
+        .collect()
+}
+
 /// Whether to ask the server about this branch: only when it may exist on GitLab.
 pub fn should_ask_server(local: &LocalCheckout) -> bool {
     local.branch.is_some() && !matches!(local.remote_head, RemoteHead::Missing)
@@ -363,15 +379,7 @@ pub fn combine(local: &LocalCheckout, server: &ServerView) -> Result<CheckoutSta
         Some(Ok(v)) => {
             gitlab_head = Some(v["headSha"].as_str().map(str::to_string));
             mr_checked = true;
-            for mr in v["mergeRequests"].as_array().into_iter().flatten() {
-                merge_requests.push(MergeRequestRef {
-                    iid: mr["iid"].as_u64().unwrap_or_default(),
-                    title: mr["title"].as_str().unwrap_or_default().to_string(),
-                    web_url: mr["webUrl"].as_str().unwrap_or_default().to_string(),
-                    draft: mr["draft"].as_bool().unwrap_or(false),
-                    target_branch: mr["targetBranch"].as_str().unwrap_or_default().to_string(),
-                });
-            }
+            merge_requests = merge_requests_from(v);
         }
         Some(Err(message)) => notes.push(format!("Merge requests could not be checked: {message}")),
         None => {}
@@ -616,4 +624,200 @@ pub fn commit_selected(folder: &Path, input: &CommitInput) -> Result<CommitResul
     }
     let sha = git(top, &["rev-parse", "HEAD"], LOCAL_TIMEOUT).map_err(fail)?.trim().to_string();
     Ok(CommitResult { commit_sha: sha, branch: input.branch.clone(), files: input.files.iter().map(|f| f.path.clone()).collect() })
+}
+
+// ---------- Publish for review: push and open (or reuse) a Draft MR ----------
+
+const MAX_LISTED_COMMITS: usize = 200;
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OutgoingCommit {
+    pub sha: String,
+    pub subject: String,
+    pub author: String,
+    pub date: String,
+}
+
+/// Everything a push would publish, shown before the person confirms.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PublishPreview {
+    pub path: String,
+    pub remote: String,
+    pub remote_project: Option<String>,
+    pub branch: String,
+    pub head_sha: String,
+    /// The branch on the remote now; None when it is not there yet.
+    pub remote_head_sha: Option<String>,
+    /// Every commit the push adds to the remote branch, newest first (first 200).
+    pub commits: Vec<OutgoingCommit>,
+    pub commits_total: usize,
+    /// Filled in by the core from GitLab: the default branch a new MR targets.
+    pub target_branch: Option<String>,
+    /// Filled in by the core from GitLab: an open MR from this branch, reused as it is.
+    pub merge_request: Option<MergeRequestRef>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublishInput {
+    pub branch: String,
+    pub head_sha: String,
+    pub remote_head_sha: Option<String>,
+    pub target_branch: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+}
+
+/// What a person may see from Git without leaking credentials: URLs lose their user and password.
+pub fn redact(text: &str) -> String {
+    text.split(' ')
+        .map(|w| match (w.find("://"), w.find('@')) {
+            (Some(s), Some(at)) if at > s => format!("{}{}", &w[..s + 3], &w[at + 1..]),
+            _ => w.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn remote_url(top: &Path, remote: &str) -> Option<String> {
+    git(top, &["remote", "get-url", remote], LOCAL_TIMEOUT).ok().map(|s| s.trim().to_string())
+}
+
+/// The commits and remote state a push of HEAD would publish. Asks the remote; never fetches or writes.
+pub fn publish_preview(folder: &Path, remote_timeout: Duration) -> Result<PublishPreview> {
+    let local = inspect(folder, remote_timeout)?;
+    let branch = local.branch.clone().ok_or_else(|| NativeError::new("CHECKOUT_DETACHED", "Switch to a branch before publishing"))?;
+    let head = local.head.clone().ok_or_else(|| NativeError::invalid("The branch has no commits to publish"))?;
+    let remote = local.remote_name.clone().ok_or_else(|| NativeError::new("CHECKOUT_NO_REMOTE", "The checkout has no remote to publish to"))?;
+    let top = &local.path;
+    let (remote_head, range): (Option<String>, Vec<String>) = match &local.remote_head {
+        RemoteHead::Unverifiable(why) => return Err(NativeError::new("REMOTE_UNVERIFIABLE", format!("The remote could not be checked, so nothing can be published: {why}"))),
+        RemoteHead::Missing => (None, vec![head.clone(), "--not".into(), format!("--remotes={remote}")]),
+        RemoteHead::At(sha) => {
+            match divergence(top, sha) {
+                None => return Err(NativeError::new("REMOTE_AHEAD", "The remote branch has commits this checkout has not fetched. Pull them first; Alice never force-pushes.")),
+                Some((_, behind)) if behind > 0 => return Err(NativeError::new("REMOTE_AHEAD", "The remote branch has commits this checkout does not. Pull them first; Alice never force-pushes.")),
+                Some((0, _)) => return Err(NativeError::new("NOTHING_TO_PUBLISH", "Every commit is already on the remote branch")),
+                _ => {}
+            }
+            (Some(sha.clone()), vec![format!("{sha}..{head}")])
+        }
+    };
+    let mut args: Vec<&str> = vec!["log", "--format=%H%x1f%s%x1f%an%x1f%aI"];
+    args.extend(range.iter().map(String::as_str));
+    let log = git(top, &args, LOCAL_TIMEOUT).map_err(|_| NativeError::new("CHECKOUT_ERROR", "Git could not list the commits to publish"))?;
+    let all: Vec<OutgoingCommit> = log
+        .lines()
+        .filter_map(|l| {
+            let mut p = l.split('\u{1f}');
+            Some(OutgoingCommit { sha: p.next()?.into(), subject: p.next()?.into(), author: p.next()?.into(), date: p.next()?.into() })
+        })
+        .collect();
+    if all.is_empty() {
+        return Err(NativeError::new("NOTHING_TO_PUBLISH", "Every commit is already on the remote"));
+    }
+    Ok(PublishPreview {
+        path: top.display().to_string(),
+        remote,
+        remote_project: local.remote_project,
+        branch,
+        head_sha: head,
+        remote_head_sha: remote_head,
+        commits_total: all.len(),
+        commits: all.into_iter().take(MAX_LISTED_COMMITS).collect(),
+        target_branch: None,
+        merge_request: None,
+    })
+}
+
+/// GitLab's page for opening a merge request by hand, prefilled; used when the push went through but the
+/// merge request did not open. None when the remote is not a web host.
+pub fn new_merge_request_url(remote_url: &str, project: &str, branch: &str, target: &str, title: &str, description: &str) -> Option<String> {
+    let u = remote_url.trim();
+    let host = if let Some((scheme, rest)) = u.split_once("://") {
+        let authority = rest.split('/').next()?;
+        let host = authority.rsplit('@').next()?;
+        let host = if scheme.starts_with("http") { host.to_string() } else { host.split(':').next()?.to_string() };
+        host
+    } else {
+        let (userhost, _) = u.split_once(':')?;
+        userhost.rsplit('@').next()?.to_string()
+    };
+    if host.is_empty() || host.contains('/') {
+        return None;
+    }
+    let mut url = url::Url::parse(&format!("https://{host}/{project}/-/merge_requests/new")).ok()?;
+    url.query_pairs_mut()
+        .append_pair("merge_request[source_branch]", branch)
+        .append_pair("merge_request[target_branch]", target)
+        .append_pair("merge_request[title]", &format!("Draft: {title}"))
+        .append_pair("merge_request[description]", description);
+    Some(url.to_string())
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PushOutcome {
+    pub branch: String,
+    pub pushed_sha: String,
+    /// Whether this push asked GitLab to open a Draft MR (false when one already existed).
+    pub requested_merge_request: bool,
+}
+
+/// Pushes the reviewed HEAD after checking that the branch, HEAD and the remote branch are what the person
+/// saw. Fast-forward only (no force). Asks GitLab to open a Draft MR only when `existing_mr` is false.
+pub fn publish(folder: &Path, input: &PublishInput, existing_mr: bool, remote_timeout: Duration) -> Result<PushOutcome> {
+    let title = input.title.as_deref().map(str::trim).unwrap_or("");
+    let description = input.description.as_deref().map(str::trim).unwrap_or("");
+    if !existing_mr && (title.is_empty() || description.is_empty()) {
+        return Err(NativeError::invalid("A new merge request needs a title and a description"));
+    }
+    if title.chars().count() > 255 || description.chars().count() > 20_000 || title.contains('\0') || description.contains('\0') {
+        return Err(NativeError::invalid("The title or description is too long"));
+    }
+    if input.target_branch.trim().is_empty() || input.target_branch.contains(char::is_whitespace) || input.target_branch.starts_with('-') {
+        return Err(NativeError::invalid("Choose the branch the merge request targets"));
+    }
+    let local = inspect(folder, remote_timeout)?;
+    let changed = |why: &str| NativeError::new("CHECKOUT_CHANGED", format!("{why}. Review what will be published and confirm again."));
+    if local.branch.as_deref() != Some(input.branch.as_str()) {
+        return Err(changed("The checkout is on another branch now"));
+    }
+    if local.head.as_deref() != Some(input.head_sha.as_str()) {
+        return Err(changed("The branch has new commits"));
+    }
+    let now = match &local.remote_head {
+        RemoteHead::At(s) => Some(s.clone()),
+        RemoteHead::Missing => None,
+        RemoteHead::Unverifiable(why) => return Err(NativeError::new("REMOTE_UNVERIFIABLE", format!("The remote could not be checked, so nothing was pushed: {why}"))),
+    };
+    if now != input.remote_head_sha {
+        return Err(changed("The remote branch moved"));
+    }
+    let remote = local.remote_name.clone().ok_or_else(|| NativeError::new("CHECKOUT_NO_REMOTE", "The checkout has no remote to publish to"))?;
+    let refspec = format!("{}:refs/heads/{}", input.head_sha, input.branch);
+    let mut opts: Vec<String> = Vec::new();
+    if !existing_mr {
+        // push option ห้ามมีขึ้นบรรทัดใหม่: ใช้ <br> ซึ่ง GitLab แสดงเป็นการขึ้นบรรทัดใน description
+        let one_line = |s: &str| s.replace("\r\n", "\n").replace('\n', "<br>");
+        opts.push("merge_request.create".into());
+        opts.push("merge_request.draft".into());
+        opts.push(format!("merge_request.target={}", input.target_branch.trim()));
+        opts.push(format!("merge_request.title={}", one_line(title)));
+        opts.push(format!("merge_request.description={}", one_line(description)));
+    }
+    let mut args: Vec<&str> = vec!["push", "--porcelain"];
+    for o in &opts {
+        args.push("-o");
+        args.push(o);
+    }
+    args.extend(["--", remote.as_str(), refspec.as_str()]);
+    git(&local.path, &args, Duration::from_secs(180)).map_err(|e| NativeError::new("PUSH_FAILED", format!("Git did not push: {}", redact(&e))))?;
+    Ok(PushOutcome { branch: input.branch.clone(), pushed_sha: input.head_sha.clone(), requested_merge_request: !existing_mr })
+}
+
+pub fn checkout_remote_url(folder: &Path, remote: &str) -> Option<String> {
+    work_tree_top(folder).ok().and_then(|top| remote_url(&top, remote))
 }
