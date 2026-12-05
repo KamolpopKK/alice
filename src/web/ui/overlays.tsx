@@ -2,9 +2,10 @@ import * as RDialog from '@radix-ui/react-dialog'
 import * as RMenu from '@radix-ui/react-dropdown-menu'
 import * as RPopover from '@radix-ui/react-popover'
 import * as RTooltip from '@radix-ui/react-tooltip'
+import { suppressOthers } from 'aria-hidden'
 import { X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { useEffect, useRef, type ReactElement, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, type ReactElement, type ReactNode } from 'react'
 import { Button, IconButton } from './controls'
 import { Icon } from './Icon'
 
@@ -58,11 +59,19 @@ export type MenuItem =
 /** Named by its trigger (Radix sets aria-labelledby), so give the trigger a specific name. */
 export function Menu({ trigger, items, align = 'end' }: { trigger: ReactElement; items: MenuItem[]; align?: 'start' | 'end' }) {
   const navigated = useRef(false)
+  const releaseOthers = useRef<(() => void) | null>(null)
+  // Radix ซ่อนส่วนอื่นของหน้าด้วย aria-hidden แต่ปุ่มกับลิงก์ข้างใต้ยัง focus ได้ (axe aria-hidden-focus)
+  // ทำให้ส่วนนั้น inert ด้วยตลอดเวลาที่เมนูเปิด แล้วคืนค่าทันทีเมื่อเมนูถูกถอดออก ก่อน Radix คืนโฟกัสให้ปุ่ม
+  const contentRef = useCallback((el: HTMLDivElement | null) => {
+    releaseOthers.current?.()
+    releaseOthers.current = el ? suppressOthers(el) : null
+  }, [])
   return (
     <RMenu.Root>
       <RMenu.Trigger asChild>{trigger}</RMenu.Trigger>
       <RMenu.Portal>
         <RMenu.Content
+          ref={contentRef}
           className="ui-menu"
           align={align}
           sideOffset={4}

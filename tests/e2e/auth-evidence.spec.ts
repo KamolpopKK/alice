@@ -290,8 +290,7 @@ test('capture sign-in evidence', async ({ browser }) => {
       await page.goto(localUrl(app, '/'))
       await page.getByRole('button', { name: /^Account: / }).click()
       await expect(page.getByRole('menuitem', { name: 'Sign out and forget this browser' })).toBeVisible()
-      // เมนูแบบ modal ของ ui/Menu ซ่อนส่วนอื่นด้วย aria-hidden แต่กักโฟกัสไว้ในเมนู (เป็นมาก่อนงานนี้ ติดตามแยก)
-    }, undefined, ['aria-hidden-focus'])
+    })
   } finally {
     await app.stop()
     await fresh.stop()
