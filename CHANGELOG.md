@@ -49,6 +49,12 @@
   to Implement. Bug fixes can approve the spec as it is with a reason, without a merge request. Runs record
   Merged (confirmed by GitLab) apart from Live (confirmed by a person). Capability `workflow-delivery`.
 
+### Fixed
+
+- **Product Spec with Docker Compose.** `compose.yaml` now passes `ALICE_GITLAB_URL` and
+  `ALICE_GITLAB_TOKEN_SPEC` from `.env` into the container; before, setting them in `.env` had no effect.
+  `.env.example` and the operations guide show how to set them and how to add other credential names.
+
 ## 0.2.14 — 2026-12-02
 
 ### Fixed
