@@ -18,6 +18,9 @@ services:
       ALICE_SMTP_FROM: ${ALICE_SMTP_FROM:-}
       ALICE_EMAIL_OTP_SECRET: ${ALICE_EMAIL_OTP_SECRET:-}
       ALICE_PAUSE_ACCOUNT_ENROLLMENT: ${ALICE_PAUSE_ACCOUNT_ENROLLMENT:-false}
+      # Product Spec จาก GitLab (read-only): ว่างไว้ = ปิด; ชื่อ credential อื่นนอกจาก spec ให้เพิ่มบรรทัดเอง
+      ALICE_GITLAB_URL: ${ALICE_GITLAB_URL:-}
+      ALICE_GITLAB_TOKEN_SPEC: ${ALICE_GITLAB_TOKEN_SPEC:-}
     volumes:
       - alice-data:/data
 

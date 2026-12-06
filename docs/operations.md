@@ -142,6 +142,11 @@ replace a lost primary passkey without taking the server offline.
 | `ALICE_BIND` / `ALICE_HTTP_PORT` | `127.0.0.1` / `8080` | Host address and port for Alice itself. |
 | `ALICE_DOMAIN` | — | Domain for the `https` profile (Caddy). |
 | `ALICE_HTTPS_PORT` / `ALICE_HTTPS_REDIRECT_PORT` | `443` / `80` | Host ports Caddy publishes. Keep the defaults for Let's Encrypt. |
+| `ALICE_GITLAB_URL` / `ALICE_GITLAB_TOKEN_SPEC` | — | Passed to Alice for [Product Spec from GitLab](#product-spec-from-gitlab); leave both empty to turn it off. |
+
+Compose passes only the variables listed in `compose.yaml` into the container. To use another credential
+name, such as `ALICE_GITLAB_TOKEN_DOCS`, add it to `services.alice.environment` in a `compose.override.yaml`
+(for example `ALICE_GITLAB_TOKEN_DOCS: ${ALICE_GITLAB_TOKEN_DOCS:-}`) and keep its value in `.env`.
 
 ## Server image
 
@@ -382,7 +387,9 @@ Projects can show a spec folder from one GitLab host, read-only.
    a reader account, with the `read_api` scope (add `read_repository` if you like). Do not give it `api`,
    `write_repository` or any other write scope: Alice refuses to connect or read with such a token.
 2. Set `ALICE_GITLAB_URL` and `ALICE_GITLAB_TOKEN_<NAME>` (for example `ALICE_GITLAB_TOKEN_SPEC`) in the
-   server's environment and restart. Several tokens can be configured under different names.
+   server's environment and restart. Several tokens can be configured under different names. With Compose,
+   put both in `.env` (`chmod 600 .env`) and run `docker compose up -d`; `compose.yaml` passes
+   `ALICE_GITLAB_TOKEN_SPEC` through, and other names need a `compose.override.yaml` (see above).
 3. In the project's Spec tab, the owner picks the GitLab project, folder, branch and credential name and
    chooses who may read.
 
