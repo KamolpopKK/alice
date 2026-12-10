@@ -168,9 +168,12 @@ export function exportWorkspace(dbPath: string, outDir: string): ExportSummary {
     )
     counts.workflowTemplatePublishers = json.array('workflowTemplatePublishers', iter(`SELECT template_id AS templateId, actor_id AS actorId, added_by AS addedBy, added_at AS addedAt
       FROM workflow_template_publishers ORDER BY template_id, added_at, actor_id`))
-    counts.workflowRuns = json.array('workflowRuns', iter(`SELECT id, project_id AS projectId, template_id AS templateId, version_id AS versionId, task_id AS taskId, status,
-      current_node_id AS currentNodeId, merged_mr_iid AS mergedMrIid, merge_commit_sha AS mergeCommitSha, merged_at AS mergedAt, merged_by AS mergedBy,
+    counts.workflowRuns = json.array('workflowRuns', (function* () {
+      for (const r of iter<{ specGated: number }>(`SELECT id, project_id AS projectId, template_id AS templateId, version_id AS versionId, task_id AS taskId, status,
+      current_node_id AS currentNodeId, spec_gated AS specGated, merged_mr_iid AS mergedMrIid, merge_commit_sha AS mergeCommitSha, merged_at AS mergedAt, merged_by AS mergedBy,
       live_at AS liveAt, live_note AS liveNote, live_by AS liveBy, created_by AS createdBy, created_at AS createdAt, updated_at AS updatedAt FROM workflow_runs ORDER BY created_at, id`))
+        yield { ...r, specGated: r.specGated === 1 }
+    })())
     counts.workflowRunSteps = json.array('workflowRunSteps', iter(`SELECT run_id AS runId, node_id AS nodeId, status, round, task_id AS taskId, updated_at AS updatedAt
       FROM workflow_run_steps ORDER BY run_id, node_id`))
     counts.workflowSpecSnapshots = json.array(

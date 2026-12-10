@@ -108,6 +108,8 @@ export async function setSpecBinding(ctx: AppContext, actor: Actor, projectId: s
            default_branch = excluded.default_branch, credential = excluded.credential, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
       )
       .run(projectId, m.workspaceId, input.gitlabProject, input.specPath, input.defaultBranch, credential, actor.id, m.now)
+    // run ที่ค้างอยู่ตอนต่อสเปกจะอยู่ใต้ด่านต่อไป แม้ภายหลังจะตัดการเชื่อมต่อ
+    m.db.prepare(`UPDATE workflow_runs SET spec_gated = 1 WHERE project_id = ? AND status = 'active'`).run(projectId)
     const current = (m.db.prepare('SELECT actor_id FROM project_spec_readers WHERE project_id = ?').all(projectId) as Array<{ actor_id: string }>).map((r) => r.actor_id)
     const added = wanted.filter((a) => !current.includes(a))
     const removed = current.filter((a) => !wanted.includes(a))

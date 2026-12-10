@@ -292,7 +292,8 @@ backups or logs.
   - The GitLab project and branch must exist (`NOT_FOUND`), and the folder must hold files on that branch
     (`VALIDATION_ERROR`). `specPath` is a relative folder without `.` or `..` segments.
   - `readerIds` lists the people and agents, besides the owner, who may read the spec. Saving again replaces
-    them. `DELETE /projects/:id/spec-binding` disconnects; nothing changes on GitLab.
+    them. `DELETE /projects/:id/spec-binding` disconnects; nothing changes on GitLab. Runs that were under
+    the [Spec Gate](#spec-gate) keep it closed until the spec is connected again.
 - **Who sees what.** `GET /projects/:id/spec-binding` answers `{ binding, connected, canRead, canManage,
   credentials }` for anyone in the workspace. `binding` (GitLab project, folder, branch, credential name and
   readers) is `null` for people who may not read the spec; `credentials` lists configured names for the owner
@@ -375,6 +376,9 @@ the Client API, MCP or a Task Pad):
     `details.latestSnapshotId`. The server checks the snapshot with GitLab first: a spec that changed since,
     or a revision GitLab cannot confirm, answers `INVALID_STATE` and the gate stays closed. Without a
     snapshot at all it answers `INVALID_STATE`.
+  - **A disconnected spec keeps the gate closed.** A run started while the project had a spec, or active when
+    one was connected, stays under the gate. If the owner disconnects the spec, approving its reviews answers
+    `INVALID_STATE` until the spec is connected again; requesting changes still works.
   - **Requesting changes** reopens the step the workflow sends work back to, with a new task and `round`
     increased; the steps in between lock again. Earlier rounds' tasks stay closed as history.
   - Deciding the same round again with the same decision answers `200` with the recorded decision
