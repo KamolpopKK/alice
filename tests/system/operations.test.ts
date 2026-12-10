@@ -174,7 +174,7 @@ describe('portable export', () => {
       tasks: Array<Pick<Contract.Task, 'id' | 'title' | 'parentId'> & { markdown: string }>
       documents: Array<Pick<Contract.DocumentSummary, 'id' | 'title' | 'status'> & { body?: string; markdown: string }>
     }
-    expect(data).toMatchObject({ format: 'alice-export', formatVersion: 3 })
+    expect(data).toMatchObject({ format: 'alice-export', formatVersion: 4 })
     for (const key of ['actors', 'projects', 'tasks', 'taskBlockers', 'comments', 'documents', 'documentRevisions', 'taskDocuments', 'projectDocuments', 'documentTags', 'documentKeywords', 'documentRelations', 'activity']) {
       const collection = data[key]
       expect(Array.isArray(collection), key).toBe(true)

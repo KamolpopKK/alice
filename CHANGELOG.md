@@ -48,6 +48,11 @@
 - **Verify and delivery.** Verify is approved against a code commit GitLab confirms, and can send work back
   to Implement. Bug fixes can approve the spec as it is with a reason, without a merge request. Runs record
   Merged (confirmed by GitLab) apart from Live (confirmed by a person). Capability `workflow-delivery`.
+- **Workspace export includes workflows and Product Spec.** `alice-server export` now writes format v4
+  with project members, milestones, workflow templates (draft, published versions and publishers),
+  workflow runs with their steps, approval decisions and linked spec revisions, and each project's
+  Product Spec link and readers. The GitLab token is never exported; only the credential's name is.
+  Project start and target dates are now exported too.
 
 ### Fixed
 
