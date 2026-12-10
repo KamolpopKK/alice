@@ -44,7 +44,8 @@
   finishes the work. Review steps are approved or sent back by their approvers in the Run View, never by
   completing the task, from any client. Approving checks the latest spec revision with GitLab first; a
   changed or unverifiable spec keeps the gate closed. When the spec changes after approval, the review opens
-  again and later steps wait, keeping their work. Capability `spec-gate`.
+  again and later steps wait, keeping their work. Disconnecting the spec keeps the gate closed for runs that
+  were under it until the spec is connected again. Capability `spec-gate`.
 - **Verify and delivery.** Verify is approved against a code commit GitLab confirms, and can send work back
   to Implement. Bug fixes can approve the spec as it is with a reason, without a merge request. Runs record
   Merged (confirmed by GitLab) apart from Live (confirmed by a person). Capability `workflow-delivery`.

@@ -234,6 +234,11 @@ export async function decideWorkflowStep(
   let evidenceCommitSha: string | null = null
   let specUnchangedReason: string | null = null
   const bound = ctx.db.prepare('SELECT 1 FROM project_spec_bindings WHERE project_id = ?').get(run.projectId) !== undefined
+  // ด่านปิดไว้ตามเดิม: run ที่เคยอยู่ใต้ด่านสเปก ต้องต่อ Product Spec กลับก่อนจึงอนุมัติได้ ไม่ใช่อนุมัติโดยไม่ตรวจ
+  const gated = (ctx.db.prepare('SELECT spec_gated FROM workflow_runs WHERE id = ?').get(runId) as { spec_gated: number }).spec_gated === 1
+  if (kind === 'approved' && gated && !bound) {
+    throw new AliceError('INVALID_STATE', 'Product Spec is no longer connected to this project. The gate stays closed until the owner connects it again so Alice can check the spec')
+  }
   // Verify: ขั้นรีวิวที่มีรีวิวอื่นอยู่ก่อนหน้า ต้องอ้าง code commit ที่ GitLab รู้จักจริง
   const isVerify = run.steps.slice(0, run.steps.findIndex((n) => n.id === nodeId)).some(isReview)
   if (kind === 'approved' && isVerify) {

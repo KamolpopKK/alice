@@ -1011,6 +1011,18 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE workflow_runs ADD COLUMN live_by TEXT REFERENCES actors(id);
     `,
   },
+  {
+    version: 36,
+    name: 'workflow_run_spec_gated',
+    sql: `
+      -- run ที่เคยอยู่ใต้ด่านสเปกต้องผ่านด่านต่อไป แม้ owner จะตัด Product Spec ออกจากโปรเจกต์ภายหลัง
+      ALTER TABLE workflow_runs ADD COLUMN spec_gated INTEGER NOT NULL DEFAULT 0;
+      UPDATE workflow_runs SET spec_gated = 1
+       WHERE project_id IN (SELECT project_id FROM project_spec_bindings)
+          OR id IN (SELECT run_id FROM workflow_run_spec_snapshots)
+          OR id IN (SELECT run_id FROM workflow_step_decisions WHERE head_sha IS NOT NULL OR spec_unchanged_reason IS NOT NULL);
+    `,
+  },
 ]
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version

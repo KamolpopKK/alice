@@ -116,6 +116,8 @@ reachable with Tab, has a visible focus ring and a name a screen reader announce
 4. Stop the VPN (or point `ALICE_GITLAB_URL` at an unreachable host) and approve a review → refused
    with "The gate stays closed until GitLab confirms the revision".
 5. Revoke the token on GitLab → spec reads fail with a clear message; nothing is approved.
+6. Disconnect the spec while a run waits at Review the spec, then approve → refused with "Product Spec is
+   no longer connected"; connect it again and approve → passes.
 
 ## 7. Recovery
 
@@ -140,9 +142,8 @@ Other projects are untouched until they connect a spec and publish a template.
 1. Tell the pilot group to start no new runs on the template. There is no switch that hides a
    published template; the Owner can rename it, e.g. `[PAUSED] Delivery`, so the picker shows it.
 2. Leave runs in progress where they are: they wait for people, and approvals still check GitLab.
-3. **Do not disconnect the spec while runs are active.** With the spec disconnected, Review the spec
-   approves without any spec check, and Verify cannot be approved at all. Disconnect only after every
-   run on the project is done.
+3. Disconnecting the spec also pauses approvals: runs that were under the spec gate cannot be approved
+   until the spec is connected again (requesting changes still works). Connecting it again resumes them.
 4. To stop reading GitLab altogether, revoke the token on GitLab or remove `ALICE_GITLAB_TOKEN_SPEC`
    and restart. Reads and approvals then fail closed.
 
@@ -151,5 +152,4 @@ Other projects are untouched until they connect a spec and publish a template.
 ## Known gaps to decide before a wider pilot
 
 - No per-template or per-project pause switch; pausing relies on people (step 1 above).
-- Disconnecting a spec opens the spec gate for active runs (step 3 above).
 - A run cannot be canceled from the UI.

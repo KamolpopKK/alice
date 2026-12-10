@@ -210,4 +210,23 @@ describe('spec gate', () => {
     const activity = (await owner.get<Contract.Page<Contract.ActivityEvent>>(`${V1}/activity?resourceType=workflow_run`)).body.items.map((e) => e.verb)
     expect(activity).toEqual(expect.arrayContaining(['workflow_step.changes_requested', 'workflow_step.approved', 'workflow_run.spec_review_required', 'workflow_run.completed']))
   })
+
+  it('keeps the gate closed when the owner disconnects the spec mid-run, until it is connected again', async () => {
+    const run = await startRun('Loyalty points')
+    const specTask = step(run, 'spec').task!.id
+    await writerMcp.ok('update_task', { id: specTask, status: 'in_progress' })
+    await writerMcp.ok('complete_task', { id: specTask, summary: 'Draft spec' })
+    expect((await owner.delete(`${V1}/projects/${projectId}/spec-binding`)).status).toBe(200)
+
+    const closed = await decide(mira, run.id, { decision: 'approve' })
+    expect(closed.status).toBe(409)
+    expect(closed.body.error).toMatchObject({ code: 'INVALID_STATE', message: expect.stringContaining('no longer connected') })
+    expect(step(await getRun(run.id), 'review').status).not.toBe('done')
+    expect(step(await getRun(run.id), 'build').status).toBe('locked')
+
+    await owner.put(`${V1}/projects/${projectId}/spec-binding`, { gitlabProject: 'acme/checkout', specPath: 'specs', defaultBranch: 'main', credential: 'spec', readerIds: [miraId] })
+    const approved = await decide(mira, run.id, { decision: 'approve', specUnchanged: { reason: 'Points follow the existing rules' } })
+    expect(approved.status).toBe(201)
+    expect(approved.body.decision).toMatchObject({ headSha: MAIN, specUnchangedReason: 'Points follow the existing rules' })
+  })
 })

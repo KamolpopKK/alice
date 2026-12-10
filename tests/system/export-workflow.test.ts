@@ -95,7 +95,7 @@ describe('workspace export with workflows and Product Spec', () => {
     expect(data.workflowTemplateVersions).toEqual([expect.objectContaining({ templateId: template.id, version: 1, graph: expect.objectContaining({ nodes: expect.any(Array) }) })])
     expect(data.workflowTemplatePublishers).toEqual([expect.objectContaining({ templateId: template.id, actorId: miraId })])
 
-    expect(data.workflowRuns).toEqual([expect.objectContaining({ id: runId, projectId, templateId: template.id, status: 'done' })])
+    expect(data.workflowRuns).toEqual([expect.objectContaining({ id: runId, projectId, templateId: template.id, status: 'done', specGated: true })])
     expect(data.workflowRunSteps.map((s) => [s.nodeId, s.status])).toEqual(expect.arrayContaining([['spec', 'done'], ['review', 'done']]))
     const [snapshot] = data.workflowSpecSnapshots
     expect(snapshot).toMatchObject({ runId, mrIid: 8, mrDraft: expect.any(Boolean), headSha: SPEC_HEAD, files: expect.any(Array) })

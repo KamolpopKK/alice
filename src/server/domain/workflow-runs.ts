@@ -226,10 +226,10 @@ export function startWorkflowRun(ctx: AppContext, actor: Actor, templateId: stri
     const runId = newId('wfr')
     m.db
       .prepare(
-        `INSERT INTO workflow_runs (id, workspace_id, project_id, template_id, version_id, task_id, status, current_node_id, created_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)`,
+        `INSERT INTO workflow_runs (id, workspace_id, project_id, template_id, version_id, task_id, status, current_node_id, spec_gated, created_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'active', ?, EXISTS (SELECT 1 FROM project_spec_bindings WHERE project_id = ?), ?, ?, ?)`,
       )
-      .run(runId, m.workspaceId, template.project_id, templateId, version.id, task.id, steps[0]?.id ?? null, actor.id, m.now, m.now)
+      .run(runId, m.workspaceId, template.project_id, templateId, version.id, task.id, steps[0]?.id ?? null, template.project_id, actor.id, m.now, m.now)
     const insertLocked = m.db.prepare(`INSERT INTO workflow_run_steps (run_id, node_id, status, round, task_id, updated_at) VALUES (?, ?, 'locked', 0, NULL, ?)`)
     for (const step of steps.slice(1)) insertLocked.run(runId, step.id, m.now)
     m.record({
