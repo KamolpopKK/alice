@@ -15,7 +15,7 @@ import { prepareDocumentLinks, documentLinksReady } from '../../src/server/domai
 const running: RunningApp[] = []
 afterAll(async () => { for (const app of running) await app.stop() })
 
-it('round-trips authoritative curation/history/review, exports v3 without derived state and rebuilds projections', async () => {
+it('round-trips authoritative curation/history/review, exports without derived state and rebuilds projections', async () => {
   const app = await startApp()
   running.push(app)
   const owner = await bootstrapOwner(app)
@@ -46,7 +46,7 @@ it('round-trips authoritative curation/history/review, exports v3 without derive
     documentInlineLinks?: unknown
     documentLinkIndexState?: unknown
   }
-  expect(exported.formatVersion).toBe(3)
+  expect(exported.formatVersion).toBe(4)
   expect(exported.knowledgeTopics).toMatchObject([{ id: t.id, revision: 3 }])
   expect(exported.knowledgeTopicDocuments.map((x) => x.documentId)).toEqual([d.id, target.id])
   expect(exported.documentInlineLinks).toBeUndefined()

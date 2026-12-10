@@ -6,7 +6,7 @@ import { OpsError } from './errors'
 import { exportFileName } from './paths'
 
 export const EXPORT_FORMAT = 'alice-export'
-export const EXPORT_FORMAT_VERSION = 3
+export const EXPORT_FORMAT_VERSION = 4
 
 /** Streams a JSON document entity-by-entity so large workspaces never sit in memory at once. */
 class JsonWriter {
@@ -101,7 +101,7 @@ export function exportWorkspace(dbPath: string, outDir: string): ExportSummary {
     counts.projects = json.array(
       'projects',
       (function* () {
-        for (const p of iter<{ labels: string }>(`SELECT id, system_key AS systemKey, name, description, labels, archived_at AS archivedAt, created_by AS createdBy,
+        for (const p of iter<{ labels: string }>(`SELECT id, system_key AS systemKey, name, description, labels, start_date AS startDate, target_date AS targetDate, archived_at AS archivedAt, created_by AS createdBy,
           updated_by AS updatedBy, created_at AS createdAt, updated_at AS updatedAt FROM projects ORDER BY created_at, id`))
           yield parseLabels(p)
       })(),
@@ -143,6 +143,48 @@ export function exportWorkspace(dbPath: string, outDir: string): ExportSummary {
       created_by AS createdBy, updated_by AS updatedBy, created_at AS createdAt, updated_at AS updatedAt FROM knowledge_topics ORDER BY project_id, name_key, id`))
     counts.knowledgeTopicDocuments = json.array('knowledgeTopicDocuments', iter(`SELECT topic_id AS topicId, document_id AS documentId, order_key AS orderKey,
       created_by AS createdBy, updated_by AS updatedBy, created_at AS createdAt, updated_at AS updatedAt FROM knowledge_topic_documents ORDER BY topic_id, order_key, document_id`))
+    counts.projectMembers = json.array('projectMembers', iter('SELECT project_id AS projectId, actor_id AS actorId, added_by AS addedBy, added_at AS addedAt FROM project_members ORDER BY project_id, added_at, actor_id'))
+    counts.milestones = json.array('milestones', iter(`SELECT id, project_id AS projectId, title, due_date AS dueDate, completed_at AS completedAt, created_by AS createdBy,
+      updated_by AS updatedBy, created_at AS createdAt, updated_at AS updatedAt FROM milestones ORDER BY project_id, created_at, id`))
+    // Product Spec: เก็บแค่ชื่อ credential (เช่น "spec") ส่วน token อยู่ใน env ของ server เท่านั้น ไม่เคยอยู่ในฐานข้อมูล
+    counts.specBindings = json.array('specBindings', iter(`SELECT project_id AS projectId, gitlab_project AS gitlabProject, spec_path AS specPath, default_branch AS defaultBranch,
+      credential, updated_by AS updatedBy, updated_at AS updatedAt FROM project_spec_bindings ORDER BY project_id`))
+    counts.specReaders = json.array('specReaders', iter('SELECT project_id AS projectId, actor_id AS actorId FROM project_spec_readers ORDER BY project_id, actor_id'))
+    counts.workflowTemplates = json.array(
+      'workflowTemplates',
+      (function* () {
+        for (const t of iter<{ draftGraph: string }>(`SELECT id, project_id AS projectId, name, description, draft_graph AS draftGraph, draft_revision AS draftRevision,
+          created_by AS createdBy, updated_by AS updatedBy, created_at AS createdAt, updated_at AS updatedAt FROM workflow_templates ORDER BY created_at, id`))
+          yield { ...t, draftGraph: JSON.parse(t.draftGraph) }
+      })(),
+    )
+    counts.workflowTemplateVersions = json.array(
+      'workflowTemplateVersions',
+      (function* () {
+        for (const v of iter<{ graph: string }>(`SELECT id, template_id AS templateId, version, name, graph, draft_revision AS draftRevision, published_by AS publishedBy,
+          published_at AS publishedAt FROM workflow_template_versions ORDER BY template_id, version`))
+          yield { ...v, graph: JSON.parse(v.graph) }
+      })(),
+    )
+    counts.workflowTemplatePublishers = json.array('workflowTemplatePublishers', iter(`SELECT template_id AS templateId, actor_id AS actorId, added_by AS addedBy, added_at AS addedAt
+      FROM workflow_template_publishers ORDER BY template_id, added_at, actor_id`))
+    counts.workflowRuns = json.array('workflowRuns', iter(`SELECT id, project_id AS projectId, template_id AS templateId, version_id AS versionId, task_id AS taskId, status,
+      current_node_id AS currentNodeId, merged_mr_iid AS mergedMrIid, merge_commit_sha AS mergeCommitSha, merged_at AS mergedAt, merged_by AS mergedBy,
+      live_at AS liveAt, live_note AS liveNote, live_by AS liveBy, created_by AS createdBy, created_at AS createdAt, updated_at AS updatedAt FROM workflow_runs ORDER BY created_at, id`))
+    counts.workflowRunSteps = json.array('workflowRunSteps', iter(`SELECT run_id AS runId, node_id AS nodeId, status, round, task_id AS taskId, updated_at AS updatedAt
+      FROM workflow_run_steps ORDER BY run_id, node_id`))
+    counts.workflowSpecSnapshots = json.array(
+      'workflowSpecSnapshots',
+      (function* () {
+        for (const s of iter<{ files: string; mrDraft: number }>(`SELECT id, run_id AS runId, mr_iid AS mrIid, mr_title AS mrTitle, mr_url AS mrUrl, mr_draft AS mrDraft, mr_state AS mrState,
+          source_branch AS sourceBranch, target_branch AS targetBranch, base_sha AS baseSha, head_sha AS headSha, files, created_by AS createdBy, created_at AS createdAt
+          FROM workflow_run_spec_snapshots ORDER BY run_id, created_at, id`))
+          yield { ...s, mrDraft: Boolean(s.mrDraft), files: JSON.parse(s.files) }
+      })(),
+    )
+    counts.workflowStepDecisions = json.array('workflowStepDecisions', iter(`SELECT id, run_id AS runId, node_id AS nodeId, round, decision, snapshot_id AS snapshotId, head_sha AS headSha,
+      evidence_commit_sha AS evidenceCommitSha, spec_unchanged_reason AS specUnchangedReason, note, decided_by AS decidedBy, decided_at AS decidedAt
+      FROM workflow_step_decisions ORDER BY run_id, decided_at, id`))
     counts.activity = json.array(
       'activity',
       (function* () {
