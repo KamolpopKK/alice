@@ -20,7 +20,8 @@ export function registerCommentRoutes(app: FastifyInstance, ctx: AppContext): vo
   })
   app.post('/tasks/:id/complete', async (req) => {
     const actor = requireAuth(req)
-    return completeTask(ctx, actor, parse(idParam, req.params).id, parse(completeTaskInput, req.body).summary)
+    const body = parse(completeTaskInput, req.body)
+    return completeTask(ctx, actor, parse(idParam, req.params).id, body.summary, body.expectedNodeId)
   })
   app.get('/tasks/:id/context', async (req) => {
     requireAuth(req)

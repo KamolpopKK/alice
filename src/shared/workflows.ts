@@ -276,9 +276,9 @@ export interface WorkflowTemplate extends WorkflowTemplateSummary {
 // ---------- runs ----------
 
 /*
- * A run is one piece of work (the feature task) going through one published version. The version is
- * pinned when the run starts: later versions never change a run that already started. Each step of the
- * pinned graph has one step record; its task is created when the step opens, at most once per run + step.
+ * A run moves one task through one published version, step by step: the task itself carries the current
+ * step. The version is pinned when the task is created, so later versions never change a run that already
+ * started. Each step keeps a record of its status, round and last holder.
  */
 
 export const WORKFLOW_RUN_STATUSES = ['active', 'done', 'canceled'] as const
@@ -383,6 +383,4 @@ export interface WorkflowRun {
 /** How a task takes part in a run: the work the run is for, or the task of one step. */
 export interface TaskWorkflow {
   run: WorkflowRun
-  role: 'feature' | 'step'
-  nodeId: string | null
 }

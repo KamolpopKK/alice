@@ -36,9 +36,17 @@ export const COLLABORATION_TOOLS = [
     title: 'Complete task',
     description:
       'Mark a task done with a required summary of what you delivered (links, files, decisions, follow-ups). ' +
-      'The summary is posted as a comment; status, completion time and comment are recorded atomically.',
-    input: z.object({ id: idSchema, summary: z.string().trim().min(1, 'A completion summary is required').max(20_000) }).strict(),
-    handler: (ctx, actor, input) => completeTask(ctx, actor, input.id, input.summary),
+      'The summary is posted as a comment; status, completion time and comment are recorded atomically. ' +
+      'On a task following a workflow with steps, this finishes the current step instead: the task moves to the next step ' +
+      '(ready, assigned to that step) and is done only after the last step. Review steps are decided by people, not completed.',
+    input: z
+      .object({
+        id: idSchema,
+        summary: z.string().trim().min(1, 'A completion summary is required').max(20_000),
+        expectedNodeId: z.string().trim().min(1).max(40).optional().describe('The workflow step you are finishing (task.workflow.step.nodeId); CONFLICT if the task has moved on'),
+      })
+      .strict(),
+    handler: (ctx, actor, input) => completeTask(ctx, actor, input.id, input.summary, input.expectedNodeId),
   }),
   defineTool({
     name: 'request_approval',

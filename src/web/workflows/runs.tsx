@@ -122,7 +122,17 @@ function StepDetails({ run, step }: { run: WorkflowRun; step: WorkflowRunStep })
           </>
         )}
         <dt>Task</dt>
-        <dd>{step.task ? <Link to={`/tasks/${step.task.id}`}>{step.task.title}</Link> : 'Opens when the step before it is done'}</dd>
+        <dd>
+          {step.task ? (
+            <Link to={`/tasks/${step.task.id}`}>{step.task.title}</Link>
+          ) : run.currentNodeId === step.nodeId ? (
+            <>
+              <Link to={`/tasks/${run.task.id}`}>{run.task.title}</Link> is at this step
+            </>
+          ) : (
+            'The task reaches it when the step before it is done'
+          )}
+        </dd>
         <dt>When done</dt>
         <dd>{next === 'End' || !next ? 'The workflow ends' : `Goes to “${next}”`}</dd>
         {step.requestChangesTo && (
@@ -287,7 +297,7 @@ export function WorkflowRunPage() {
       </div>
       {current && (
         <p className="wf-notice" role="status">
-          Now at “{current.title}” ({STEP_STATUS[current.status].label.toLowerCase()}), {current.task?.assignee ? `with ${current.task.assignee.displayName}` : 'not assigned yet'}.
+          Now at “{current.title}” ({STEP_STATUS[current.status].label.toLowerCase()}), {r.task.assignee ? `with ${r.task.assignee.displayName}` : 'not assigned yet'}.
         </p>
       )}
       <div className="wf-layout">
@@ -353,22 +363,13 @@ export function TaskWorkflowSection({ task }: { task: Task }) {
   if (!w) return null
   const run = w.run
   const current = run.steps.find((s) => s.nodeId === run.currentNodeId)
-  const mine = w.role === 'step' ? run.steps.find((s) => s.nodeId === w.nodeId) : undefined
   return (
     <section className="task-section" aria-labelledby={headingId}>
       <h2 id={headingId} className="task-section-title">
         Workflow
       </h2>
       <p>
-        {w.role === 'step' && mine ? (
-          <>
-            Step “{mine.title}” of <Link to={`/workflow-runs/${run.id}`}>{run.template.name}</Link> for <Link to={`/tasks/${run.task.id}`}>{run.task.title}</Link> (version {run.version.version}).
-          </>
-        ) : (
-          <>
-            Follows <Link to={`/workflow-runs/${run.id}`}>{run.template.name}</Link>, version {run.version.version}.
-          </>
-        )}
+        Follows <Link to={`/workflow-runs/${run.id}`}>{run.template.name}</Link>, version {run.version.version}.
       </p>
       <ol className="wf-run-steps">
         {run.steps.map((s) => (

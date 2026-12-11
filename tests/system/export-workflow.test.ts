@@ -68,7 +68,7 @@ describe('workspace export with workflows and Product Spec', () => {
     runId = run.id
     const snap = await owner.post<{ snapshot: { id: string } }>(`${V1}/workflow-runs/${runId}/spec-snapshots`, { mergeRequestIid: 8 })
     expect(snap.status).toBe(201)
-    await owner.patch(`${V1}/tasks/${run.steps.find((s) => s.nodeId === 'spec')!.task!.id}`, { status: 'done' })
+    await owner.patch(`${V1}/tasks/${task.id}`, { status: 'done' })
     const decided = await mira.post(`${V1}/workflow-runs/${runId}/steps/review/decision`, { decision: 'approve', snapshotId: snap.body.snapshot.id, note: 'Looks right' })
     expect(decided.status, JSON.stringify(decided.body)).toBe(201)
   })

@@ -12,19 +12,23 @@ import { openSpecSource } from './product-spec'
 import { checkSpecSnapshot } from './spec-snapshots'
 import { actorCols, actorRefFrom } from './sql'
 import { applyTaskPatch, requireTaskRow } from './tasks'
-import { getWorkflowRun, mainPathSteps, nextOf, openStep } from './workflow-runs'
+import { getWorkflowRun, mainPathSteps, nextOf } from './workflow-runs'
+import { findActorRow } from './actors'
+import { insertComment } from './comments'
 
 /*
- * Spec Gate. Every task status change passes through applyTaskPatch, so the rules here hold for the web
- * app, the Client API, MCP and Task Pads alike:
+ * Spec Gate on one task. A task whose workflow has steps carries its current step itself; every status
+ * change passes through applyTaskPatch, so these rules hold for the web app, the Client API, MCP and
+ * Task Pads alike:
+ * - asking for `done` on a work step finishes that step: the same task moves to the next step (status
+ *   ready, handed to whoever the step names), or is done with the run after the last step;
  * - a review step (one with approvers) finishes only through an approver's decision;
- * - a step after a review step cannot be claimed or finished until that review is approved, and stays
- *   blocked (work kept) when the spec changes after approval;
- * - finishing a step opens the next one exactly once; the run's own task finishes with the run.
+ * - request changes and a spec change after approval move the task back, to its last holder;
+ * - canceling the task cancels its run.
  * Approval re-checks the spec revision with GitLab; a changed or unverifiable revision never passes.
  */
 
-// การเปลี่ยนสถานะที่ workflow ทำเอง (ปิดขั้น/ปิดงาน) ไม่ต้องผ่าน guard ของตัวเอง
+// การเปลี่ยนสถานะที่ workflow ทำเอง (เข้าขั้น/ปิดงาน) ไม่ต้องผ่าน guard ของตัวเอง
 let internal = 0
 function asWorkflow<T>(fn: () => T): T {
   internal++
@@ -41,7 +45,7 @@ interface RunState {
   status: string
   featureTaskId: string
   featureTitle: string
-  versionLabel: string
+  currentNodeId: string | null
   graph: WorkflowGraph
   steps: WorkflowNode[]
 }
@@ -49,10 +53,10 @@ interface RunState {
 function loadRun(db: DB, runId: string): RunState {
   const r = db
     .prepare(
-      `SELECT r.id, r.project_id, r.status, r.task_id, t.title AS feature_title, v.name AS version_name, v.version, v.graph
+      `SELECT r.id, r.project_id, r.status, r.task_id, r.current_node_id, t.title AS feature_title, v.graph
        FROM workflow_runs r JOIN tasks t ON t.id = r.task_id JOIN workflow_template_versions v ON v.id = r.version_id WHERE r.id = ?`,
     )
-    .get(runId) as { id: string; project_id: string; status: string; task_id: string; feature_title: string; version_name: string; version: number; graph: string }
+    .get(runId) as { id: string; project_id: string; status: string; task_id: string; current_node_id: string | null; feature_title: string; graph: string }
   const graph = JSON.parse(r.graph) as WorkflowGraph
   return {
     id: r.id,
@@ -60,17 +64,22 @@ function loadRun(db: DB, runId: string): RunState {
     status: r.status,
     featureTaskId: r.task_id,
     featureTitle: r.feature_title,
-    versionLabel: `workflow “${r.version_name}” version ${r.version}`,
+    currentNodeId: r.current_node_id,
     graph,
     steps: mainPathSteps(graph),
   }
 }
 
+function activeRunOf(db: DB, taskId: string): RunState | null {
+  const row = db.prepare(`SELECT id FROM workflow_runs WHERE task_id = ? AND status = 'active'`).get(taskId) as { id: string } | undefined
+  return row ? loadRun(db, row.id) : null
+}
+
 const isReview = (n: WorkflowNode) => n.approverIds.length > 0
 
-function stepRow(db: DB, runId: string, nodeId: string): { status: string; round: number; task_id: string | null } | undefined {
-  return db.prepare('SELECT status, round, task_id FROM workflow_run_steps WHERE run_id = ? AND node_id = ?').get(runId, nodeId) as
-    | { status: string; round: number; task_id: string | null }
+function stepRow(db: DB, runId: string, nodeId: string): { status: string; round: number; last_assignee_id: string | null } | undefined {
+  return db.prepare('SELECT status, round, last_assignee_id FROM workflow_run_steps WHERE run_id = ? AND node_id = ?').get(runId, nodeId) as
+    | { status: string; round: number; last_assignee_id: string | null }
     | undefined
 }
 
@@ -83,7 +92,7 @@ export function pendingReviewBefore(db: DB, run: RunState, nodeId: string): Work
   return null
 }
 
-/** Why an open step cannot move on, or null. Used by the run view and by the guard below. */
+/** Why an open step cannot move on, or null. Used by the run view. */
 export function blockedReason(db: DB, runId: string, nodeId: string): string | null {
   const run = loadRun(db, runId)
   if (run.status !== 'active') return null
@@ -91,80 +100,113 @@ export function blockedReason(db: DB, runId: string, nodeId: string): string | n
   return review ? `Waiting for “${review.title}” to approve the spec again before handing on` : null
 }
 
-/** Called by applyTaskPatch before a status change is written. Throws when the change would skip the gate. */
-export function guardTaskStatus(db: DB, task: { id: string; status: TaskStatus }, next: TaskStatus): void {
-  if (internal > 0 || task.status === next) return
-  const feature = db.prepare(`SELECT id FROM workflow_runs WHERE task_id = ? AND status = 'active'`).get(task.id) as { id: string } | undefined
-  if (feature && (next === 'done' || next === 'canceled')) {
-    throw new AliceError('INVALID_STATE', 'This task follows a workflow; it finishes when the workflow’s last step is done')
-  }
-  const step = db
-    .prepare(`SELECT s.run_id, s.node_id, s.status FROM workflow_run_steps s JOIN workflow_runs r ON r.id = s.run_id WHERE s.task_id = ? AND r.status = 'active'`)
-    .get(task.id) as { run_id: string; node_id: string; status: string } | undefined
-  if (!step) {
-    // task ของรอบก่อน (ขั้นที่เปิดใหม่แล้ว) เป็นประวัติ: เปิดกลับไม่ได้
-    const old = db.prepare(`SELECT 1 FROM activity_events WHERE resource_type = 'task' AND resource_id = ? AND verb = 'task.created' AND json_extract(data, '$.source') = 'workflow'`).get(task.id)
-    if (old && (task.status === 'done' || task.status === 'canceled') && db.prepare(`SELECT 1 FROM workflow_runs r JOIN activity_events e ON json_extract(e.data, '$.runId') = r.id WHERE e.resource_id = ? AND e.verb = 'task.created' AND r.status = 'active'`).get(task.id)) throw new AliceError('INVALID_STATE', 'This step’s earlier round is closed; work on the step’s current task')
-    return
-  }
-  const run = loadRun(db, step.run_id)
-  const node = run.steps.find((n) => n.id === step.node_id)!
-  if (next === 'canceled') throw new AliceError('INVALID_STATE', 'A workflow step cannot be canceled on its own')
-  if (task.status === 'done') throw new AliceError('INVALID_STATE', 'This workflow step is already done')
-  if (isReview(node) && next === 'done') {
-    throw new AliceError('INVALID_STATE', `“${node.title}” is a review: an approver approves or requests changes on the workflow run instead`)
-  }
-  if (next === 'in_progress' || next === 'done') {
-    const review = pendingReviewBefore(db, run, node.id)
-    if (review) throw new AliceError('INVALID_STATE', `The spec needs “${review.title}” to approve it again before this step can go on`, { reviewNodeId: review.id })
-  }
+function activeActor(db: DB, workspaceId: string, id: string | null): boolean {
+  if (!id) return false
+  const row = findActorRow(db, id)
+  return !!row && row.workspace_id === workspaceId && !row.deactivated_at
 }
 
-/** Called by applyTaskPatch after a status change is written: a finished step hands on to the next. */
-export function afterTaskStatus(m: Mutation, actor: Actor, taskId: string, next: TaskStatus): void {
-  if (internal > 0 || next !== 'done') return
-  const step = m.db
-    .prepare(`SELECT s.run_id, s.node_id FROM workflow_run_steps s JOIN workflow_runs r ON r.id = s.run_id WHERE s.task_id = ? AND r.status = 'active' AND s.status != 'done'`)
-    .get(taskId) as { run_id: string; node_id: string } | undefined
-  if (step) finishStep(m, actor, loadRun(m.db, step.run_id), step.node_id)
+/**
+ * Who holds a step when the task enters it: a review goes to its approver (the last one who held it, else
+ * the first active approver); a work step goes back to its last holder, else to whoever the version names.
+ */
+export function stepHolder(db: DB, workspaceId: string, runId: string | null, node: WorkflowNode): string | null {
+  const last = runId ? (stepRow(db, runId, node.id)?.last_assignee_id ?? null) : null
+  if (isReview(node)) {
+    if (last && node.approverIds.includes(last) && activeActor(db, workspaceId, last)) return last
+    return node.approverIds.find((id) => activeActor(db, workspaceId, id)) ?? null
+  }
+  if (activeActor(db, workspaceId, last)) return last
+  return activeActor(db, workspaceId, node.assigneeId) ? node.assigneeId : null
 }
 
-/** Marks a step done and opens the next one (or finishes the run and its task). */
+/** Moves the task into `node` for a new round: ready, handed to the step's holder. */
+function enterStep(m: Mutation, actor: Actor, run: RunState, node: WorkflowNode): void {
+  const round = (stepRow(m.db, run.id, node.id)?.round ?? 0) + 1
+  m.db.prepare(`UPDATE workflow_run_steps SET status = 'ready', round = ?, updated_at = ? WHERE run_id = ? AND node_id = ?`).run(round, m.now, run.id, node.id)
+  m.db.prepare('UPDATE workflow_runs SET current_node_id = ?, updated_at = ? WHERE id = ?').run(node.id, m.now, run.id)
+  run.currentNodeId = node.id
+  const task = requireTaskRow(m.db, m.workspaceId, run.featureTaskId)
+  const holder = stepHolder(m.db, m.workspaceId, run.id, node)
+  asWorkflow(() => applyTaskPatch(m, actor, task, { status: 'ready', assigneeId: holder }, 'task.updated', { source: 'workflow', runId: run.id, nodeId: node.id }))
+  m.record({
+    verb: 'workflow_step.entered',
+    resource: { type: 'task', id: run.featureTaskId },
+    data: { runId: run.id, nodeId: node.id, title: node.title, round, review: isReview(node), assigneeId: holder },
+    alsoInvalidate: [{ type: 'workflow_run', id: run.id }],
+  })
+}
+
+/** Remembers who held the task in a step, so work sent back returns to them. */
+function rememberHolder(m: Mutation, runId: string, nodeId: string, holder: string | null): void {
+  if (holder) m.db.prepare('UPDATE workflow_run_steps SET last_assignee_id = ? WHERE run_id = ? AND node_id = ?').run(holder, runId, nodeId)
+}
+
+/** Marks a step done and moves the task on (or finishes the run and its task). */
 function finishStep(m: Mutation, actor: Actor, run: RunState, nodeId: string): void {
   m.db.prepare(`UPDATE workflow_run_steps SET status = 'done', updated_at = ? WHERE run_id = ? AND node_id = ?`).run(m.now, run.id, nodeId)
   const node = run.steps.find((n) => n.id === nodeId)!
-  let next = nextOf(run.graph, nodeId)
-  // ขั้นถัดไปที่เปิดไว้แล้ว (เช่นงาน Dev ระหว่างรอรีวิวสเปกใหม่) ทำต่อได้ ไม่เปิดซ้ำ: ข้ามไปหาขั้นแรกที่ยังไม่เสร็จ
-  while (next && run.steps.some((s) => s.id === next) && stepRow(m.db, run.id, next)?.status === 'done') next = nextOf(run.graph, next)
-  const nextStep = next ? run.steps.find((s) => s.id === next) : undefined
-  m.record({ verb: 'workflow_step.done', resource: { type: 'workflow_run', id: run.id }, data: { nodeId, title: node.title, next: nextStep?.title ?? null } })
-  if (!nextStep) {
-    m.db.prepare(`UPDATE workflow_runs SET status = 'done', current_node_id = NULL, updated_at = ? WHERE id = ?`).run(m.now, run.id)
-    const feature = requireTaskRow(m.db, m.workspaceId, run.featureTaskId)
-    if (feature.status !== 'done') asWorkflow(() => applyTaskPatch(m, actor, feature, { status: 'done' }, 'task.updated', { source: 'workflow', runId: run.id }))
-    m.record({ verb: 'workflow_run.completed', resource: { type: 'workflow_run', id: run.id }, data: { title: run.featureTitle } })
-    return
-  }
-  m.db.prepare('UPDATE workflow_runs SET current_node_id = ?, updated_at = ? WHERE id = ?').run(nextStep.id, m.now, run.id)
-  const row = stepRow(m.db, run.id, nextStep.id)
-  if (row?.status === 'locked') openStep(m, actor, run, nextStep)
+  const nextId = nextOf(run.graph, nodeId)
+  const nextStep = nextId ? run.steps.find((s) => s.id === nextId) : undefined
+  m.record({ verb: 'workflow_step.done', resource: { type: 'workflow_run', id: run.id }, data: { nodeId, title: node.title, next: nextStep?.title ?? null }, alsoInvalidate: [{ type: 'task', id: run.featureTaskId }] })
+  if (nextStep) return enterStep(m, actor, run, nextStep)
+  m.db.prepare(`UPDATE workflow_runs SET status = 'done', current_node_id = NULL, updated_at = ? WHERE id = ?`).run(m.now, run.id)
+  const feature = requireTaskRow(m.db, m.workspaceId, run.featureTaskId)
+  if (feature.status !== 'done') asWorkflow(() => applyTaskPatch(m, actor, feature, { status: 'done' }, 'task.updated', { source: 'workflow', runId: run.id }))
+  m.record({ verb: 'workflow_run.completed', resource: { type: 'workflow_run', id: run.id }, data: { title: run.featureTitle }, alsoInvalidate: [{ type: 'task', id: run.featureTaskId }] })
 }
 
-/** Locks a step again, so that opening it later creates a fresh task for the next round. */
+/** Locks a step again; it opens with its next round when the task reaches it. */
 function relock(m: Mutation, runId: string, nodeId: string): void {
-  m.db.prepare(`UPDATE workflow_run_steps SET status = 'locked', task_id = NULL, updated_at = ? WHERE run_id = ? AND node_id = ? AND status != 'locked'`).run(m.now, runId, nodeId)
+  m.db.prepare(`UPDATE workflow_run_steps SET status = 'locked', updated_at = ? WHERE run_id = ? AND node_id = ? AND status != 'locked'`).run(m.now, runId, nodeId)
 }
 
-/** Reopens a step for a new round with a new task; the earlier task stays as history. */
-function reopen(m: Mutation, actor: Actor, run: RunState, node: WorkflowNode): void {
-  const row = stepRow(m.db, run.id, node.id)
-  if (row?.task_id) {
-    const task = requireTaskRow(m.db, m.workspaceId, row.task_id)
-    if (task.status !== 'done' && task.status !== 'canceled') asWorkflow(() => applyTaskPatch(m, actor, task, { status: 'canceled' }, 'task.updated', { source: 'workflow', runId: run.id, superseded: true }))
+/**
+ * Called by applyTaskPatch before it writes `done` on a task. On a task whose workflow is running, `done`
+ * means "finish the current step": the task moves to the next step and this returns true (the caller
+ * writes nothing else). After the last step it returns false and the caller writes `done` as usual.
+ * `expectedNodeId` guards against finishing a step the task has already left.
+ */
+export function finishCurrentStep(m: Mutation, actor: Actor, task: { id: string; assignee_id: string | null }, expectedNodeId: string | undefined): boolean {
+  if (internal > 0) return false
+  const run = activeRunOf(m.db, task.id)
+  if (!run) return false
+  const node = run.steps.find((n) => n.id === run.currentNodeId)
+  if (!node) throw new AliceError('INVALID_STATE', 'This workflow has no current step')
+  if (expectedNodeId !== undefined && expectedNodeId !== node.id) {
+    throw new AliceError('CONFLICT', `The task moved on to “${node.title}”; reload it`, { currentNodeId: node.id })
   }
-  relock(m, run.id, node.id)
-  openStep(m, actor, run, node)
-  m.db.prepare('UPDATE workflow_runs SET current_node_id = ?, updated_at = ? WHERE id = ?').run(node.id, m.now, run.id)
+  if (isReview(node)) throw new AliceError('INVALID_STATE', `“${node.title}” is a review: an approver approves or requests changes instead`)
+  const review = pendingReviewBefore(m.db, run, node.id)
+  if (review) throw new AliceError('INVALID_STATE', `The spec needs “${review.title}” to approve it again before this step can go on`, { reviewNodeId: review.id })
+  rememberHolder(m, run.id, node.id, task.assignee_id ?? actor.id)
+  const last = !nextOf(run.graph, node.id) || !run.steps.some((s) => s.id === nextOf(run.graph, node.id))
+  if (last) {
+    m.db.prepare(`UPDATE workflow_run_steps SET status = 'done', updated_at = ? WHERE run_id = ? AND node_id = ?`).run(m.now, run.id, node.id)
+    m.db.prepare(`UPDATE workflow_runs SET status = 'done', current_node_id = NULL, updated_at = ? WHERE id = ?`).run(m.now, run.id)
+    m.record({ verb: 'workflow_step.done', resource: { type: 'workflow_run', id: run.id }, data: { nodeId: node.id, title: node.title, next: null } })
+    m.record({ verb: 'workflow_run.completed', resource: { type: 'workflow_run', id: run.id }, data: { title: run.featureTitle } })
+    return false
+  }
+  finishStep(m, actor, run, node.id)
+  return true
+}
+
+/** Called by applyTaskPatch before a status change is written. Throws when the change would skip the gate. */
+export function guardTaskStatus(db: DB, task: { id: string; status: TaskStatus }, next: TaskStatus): void {
+  if (internal > 0 || task.status === next || next !== 'done') return
+  const run = activeRunOf(db, task.id)
+  const node = run?.steps.find((n) => n.id === run.currentNodeId)
+  if (node && isReview(node)) throw new AliceError('INVALID_STATE', `“${node.title}” is a review: an approver approves or requests changes instead`)
+}
+
+/** Called by applyTaskPatch after a status change is written: canceling the task cancels its run. */
+export function afterTaskStatus(m: Mutation, _actor: Actor, taskId: string, next: TaskStatus): void {
+  if (internal > 0 || next !== 'canceled') return
+  const run = activeRunOf(m.db, taskId)
+  if (!run) return
+  m.db.prepare(`UPDATE workflow_runs SET status = 'canceled', updated_at = ? WHERE id = ?`).run(m.now, run.id)
+  m.record({ verb: 'workflow_run.canceled', resource: { type: 'workflow_run', id: run.id }, data: { title: run.featureTitle, nodeId: run.currentNodeId }, alsoInvalidate: [{ type: 'task', id: taskId }] })
 }
 
 const DECISION_SELECT = `SELECT d.*, ${actorCols('a', 'decided_by')} FROM workflow_step_decisions d JOIN actors a ON a.id = d.decided_by`
@@ -226,7 +268,7 @@ export async function decideWorkflowStep(
     return { run: getWorkflowRun(ctx, runId), decision: toDecision(already), created: false }
   }
   if (run.status !== 'active') throw new AliceError('INVALID_STATE', 'This workflow run is not active')
-  if (!row || row.status === 'locked' || row.status === 'done') throw new AliceError('INVALID_STATE', `“${node.title}” is not open for a decision`)
+  if (!row || row.status === 'locked' || row.status === 'done' || run.currentNodeId !== nodeId) throw new AliceError('INVALID_STATE', `“${node.title}” is not open for a decision`)
 
   // ด่านสเปก: อนุมัติได้เฉพาะ revision ล่าสุดที่ GitLab ยืนยันว่ายังตรงกัน
   let snapshotId: string | null = null
@@ -274,7 +316,7 @@ export async function decideWorkflowStep(
   const result = mutate(ctx, actor, (m) => {
     const fresh = loadRun(m.db, runId)
     const current = stepRow(m.db, runId, nodeId)!
-    if (fresh.status !== 'active' || current.round !== row.round || current.status === 'done' || current.status === 'locked') {
+    if (fresh.status !== 'active' || current.round !== row.round || current.status === 'done' || current.status === 'locked' || fresh.currentNodeId !== nodeId) {
       throw new AliceError('CONFLICT', 'The run moved on while you were deciding; reload it')
     }
     if (snapshotId && latestSnapshot(m.db, runId)?.id !== snapshotId && kind === 'approved') {
@@ -292,20 +334,19 @@ export async function decideWorkflowStep(
       resource: { type: 'workflow_run', id: runId },
       data: { nodeId, title: node.title, round: current.round, snapshotId, headSha, note: input.note ?? null, commitSha: evidenceCommitSha, specUnchanged: specUnchangedReason !== null },
     })
-    const task = current.task_id ? requireTaskRow(m.db, m.workspaceId, current.task_id) : null
-    if (task && task.status !== 'done') asWorkflow(() => applyTaskPatch(m, actor, task, { status: 'done' }, 'task.updated', { source: 'workflow', runId, decision: kind }))
+    rememberHolder(m, runId, nodeId, actor.id)
     if (kind === 'approved') {
       finishStep(m, actor, fresh, nodeId)
     } else {
-      // ส่งกลับไปขั้นที่ workflow กำหนด: ขั้นระหว่างทางกลับเป็น locked และเปิดขั้นปลายทางรอบใหม่
+      // ส่งกลับไปขั้นที่ workflow กำหนด: ขั้นระหว่างทางกลับเป็น locked และ task เข้าขั้นปลายทางรอบใหม่ คืนให้คนเดิม
       const targetId = fresh.graph.edges.find((e) => e.kind === 'request_changes' && e.from === nodeId)?.to
       const target = targetId ? fresh.steps.find((s) => s.id === targetId) : undefined
       if (!target) throw new AliceError('INVALID_STATE', `“${node.title}” has no step to send changes back to`)
       const from = fresh.steps.findIndex((s) => s.id === target.id)
       const to = fresh.steps.findIndex((s) => s.id === nodeId)
-      m.db.prepare(`UPDATE workflow_run_steps SET status = 'done', updated_at = ? WHERE run_id = ? AND node_id = ?`).run(m.now, runId, nodeId)
       for (const s of fresh.steps.slice(from + 1, to + 1)) relock(m, runId, s.id)
-      reopen(m, actor, fresh, target)
+      insertComment(m, actor, fresh.featureTaskId, input.note ? `Changes requested on “${node.title}”: ${input.note}` : `Changes requested on “${node.title}”; back to “${target.title}”.`, 'comment')
+      enterStep(m, actor, fresh, target)
     }
     return id
   })
@@ -335,7 +376,12 @@ export function requireReReviewIfSpecChanged(m: Mutation, actor: Actor, runId: s
   if (changed.length === 0) return false
   const review = run.steps.find((n) => n.id === approved.node_id)
   if (!review || stepRow(m.db, runId, review.id)?.status !== 'done') return false
-  reopen(m, actor, run, review)
+  // task กลับไปที่ขั้นรีวิว: จำคนที่ถือขั้นปัจจุบันไว้ หลังอนุมัติใหม่จะได้งานคืน
+  const at = run.steps.findIndex((s) => s.id === run.currentNodeId)
+  const reviewAt = run.steps.findIndex((s) => s.id === review.id)
+  if (at >= 0) rememberHolder(m, runId, run.steps[at].id, requireTaskRow(m.db, m.workspaceId, run.featureTaskId).assignee_id)
+  for (const s of run.steps.slice(reviewAt, Math.max(at, reviewAt) + 1)) relock(m, runId, s.id)
+  enterStep(m, actor, run, review)
   m.record({ verb: 'workflow_run.spec_review_required', resource: { type: 'workflow_run', id: runId }, data: { nodeId: review.id, title: review.title, specFiles: changed.length } })
   return true
 }

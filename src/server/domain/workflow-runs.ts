@@ -16,13 +16,13 @@ import { newId } from '../ids'
 import type { Mutation } from './activity'
 import { findActorRow, type Actor } from './actors'
 import { actorCols, actorRefFrom } from './sql'
-import { insertTask, requireTaskRow, type TaskRow } from './tasks'
-import { blockedReason, listDecisions } from './workflow-gate'
+import { requireTaskRow, type TaskRow } from './tasks'
+import { blockedReason, listDecisions, stepHolder } from './workflow-gate'
 
 /*
- * Workflow runs (capability `workflow-runs`). Starting a run pins one published version and opens the
- * first step: its task is created as a subtask of the feature task. Later steps stay locked until the
- * step before them finishes. Tasks outside a run are not affected in any way.
+ * Workflow runs (capability `workflow-runs`). A task created on a workflow with steps starts its run at
+ * once, pinned to that version, and the task itself carries the current step. Later steps stay locked
+ * until the task reaches them. Tasks whose workflow has no steps have no run.
  */
 
 interface RunRow {
@@ -140,56 +140,16 @@ export function getWorkflowRun(ctx: AppContext, id: string): WorkflowRun {
   return toRun(ctx.db, findRun(ctx.db, ctx.workspaceId, id))
 }
 
-/** The run a task belongs to, as its feature task or as one step's task; null when it has none. */
+/** The run that moves a task through its steps; null for tasks whose workflow has no steps. */
 export function getTaskWorkflow(ctx: AppContext, taskId: string): { workflow: TaskWorkflow | null } {
   requireTaskRow(ctx.db, ctx.workspaceId, taskId)
-  const feature = ctx.db.prepare(`${RUN_SELECT} WHERE r.task_id = ? AND r.workspace_id = ?`).get(taskId, ctx.workspaceId) as RunRow | undefined
-  if (feature) return { workflow: { run: toRun(ctx.db, feature), role: 'feature', nodeId: null } }
-  const step = ctx.db.prepare('SELECT run_id, node_id FROM workflow_run_steps WHERE task_id = ?').get(taskId) as { run_id: string; node_id: string } | undefined
-  if (!step) return { workflow: null }
-  return { workflow: { run: toRun(ctx.db, findRun(ctx.db, ctx.workspaceId, step.run_id)), role: 'step', nodeId: step.node_id } }
+  const run = ctx.db.prepare(`${RUN_SELECT} WHERE r.task_id = ? AND r.workspace_id = ?`).get(taskId, ctx.workspaceId) as RunRow | undefined
+  return { workflow: run ? { run: toRun(ctx.db, run) } : null }
 }
 
 export function listWorkflowRuns(ctx: AppContext, templateId: string): WorkflowRun[] {
   const rows = ctx.db.prepare(`${RUN_SELECT} WHERE r.template_id = ? AND r.workspace_id = ? ORDER BY r.created_at DESC, r.id`).all(templateId, ctx.workspaceId) as RunRow[]
   return rows.map((r) => toRun(ctx.db, r))
-}
-
-/**
- * Opens a step: creates its task once (a retry finds the existing task) and marks the step ready.
- * The task is a subtask of the feature task and is assigned as the pinned version says, when that
- * person or agent is still active.
- */
-export function openStep(m: Mutation, actor: Actor, run: { id: string; projectId: string; featureTaskId: string; featureTitle: string; versionLabel: string }, node: WorkflowNode): string {
-  const existing = m.db.prepare('SELECT task_id FROM workflow_run_steps WHERE run_id = ? AND node_id = ?').get(run.id, node.id) as { task_id: string | null } | undefined
-  if (existing?.task_id) return existing.task_id
-  const assignee = node.assigneeId ? findActorRow(m.db, node.assigneeId) : undefined
-  const assigneeId = assignee && assignee.workspace_id === m.workspaceId && !assignee.deactivated_at ? assignee.id : null
-  const evidence = node.evidence.length ? `\n\nEvidence to attach before finishing:\n${node.evidence.map((e) => `- ${e}`).join('\n')}` : ''
-  const versionId = (m.db.prepare('SELECT version_id FROM workflow_runs WHERE id = ?').get(run.id) as { version_id: string }).version_id
-  const taskId = insertTask(
-    m,
-    actor,
-    {
-      title: node.title,
-      description: `Step “${node.title}” of ${run.versionLabel} for “${run.featureTitle}”.${node.skill ? `\n\nSkill: \`${node.skill}\`` : ''}${evidence}`,
-      projectId: run.projectId,
-      status: 'ready',
-      priority: 'none',
-      labels: [],
-      assigneeId,
-      parentId: run.featureTaskId,
-    },
-    { source: 'workflow', runId: run.id, nodeId: node.id },
-    { workflowVersionId: versionId },
-  )
-  m.db
-    .prepare(
-      `INSERT INTO workflow_run_steps (run_id, node_id, status, round, task_id, updated_at) VALUES (?, ?, 'ready', 1, ?, ?)
-       ON CONFLICT (run_id, node_id) DO UPDATE SET status = 'ready', round = round + 1, task_id = excluded.task_id, updated_at = excluded.updated_at`,
-    )
-    .run(run.id, node.id, taskId, m.now)
-  return taskId
 }
 
 export interface TaskWorkflowBinding {
@@ -246,6 +206,7 @@ export function startBoundRun(m: Mutation, actor: Actor, taskId: string, binding
        VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, EXISTS (SELECT 1 FROM project_spec_bindings WHERE project_id = ?))`,
     )
     .run(runId, m.workspaceId, task.project_id, binding.templateId, binding.versionId, task.id, steps[0].id, actor.id, m.now, m.now, task.project_id)
+  m.db.prepare(`INSERT INTO workflow_run_steps (run_id, node_id, status, round, task_id, updated_at) VALUES (?, ?, 'ready', 1, NULL, ?)`).run(runId, steps[0].id, m.now)
   const insertLocked = m.db.prepare(`INSERT INTO workflow_run_steps (run_id, node_id, status, round, task_id, updated_at) VALUES (?, ?, 'locked', 0, NULL, ?)`)
   for (const step of steps.slice(1)) insertLocked.run(runId, step.id, m.now)
   m.record({
@@ -254,7 +215,9 @@ export function startBoundRun(m: Mutation, actor: Actor, taskId: string, binding
     data: { runId, templateId: binding.templateId, templateName: binding.templateName, version: binding.version, title: task.title },
     alsoInvalidate: [{ type: 'workflow_run', id: runId }],
   })
-  openStep(m, actor, { id: runId, projectId: task.project_id, featureTaskId: task.id, featureTitle: task.title, versionLabel: `workflow “${binding.versionName}” version ${binding.version}` }, steps[0])
+  // ขั้นแรกอยู่บน task เดียวกัน: ถ้าผู้สร้างไม่ได้เลือกคนรับงาน ให้คนที่ขั้นแรกกำหนด
+  const holder = task.assignee_id ? null : stepHolder(m.db, m.workspaceId, null, steps[0])
+  if (holder) m.db.prepare('UPDATE tasks SET assignee_id = ? WHERE id = ?').run(holder, task.id)
   return runId
 }
 

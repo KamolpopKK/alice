@@ -18,7 +18,7 @@ import { requireActiveActor, type Actor } from './actors'
 import { findProjectRow, systemProjectId } from './projects'
 import { actorCols, actorRefFrom, decodeCursor, diff, encodeCursor } from './sql'
 import { compileQuery, indexResource, matchClauses } from './search'
-import { afterTaskStatus, guardTaskStatus } from './workflow-gate'
+import { afterTaskStatus, finishCurrentStep, guardTaskStatus } from './workflow-gate'
 import { bindTaskWorkflow, decorateTaskWorkflow, hasActiveRun, startBoundRun } from './workflow-runs'
 
 export const TASK_SELECT = `SELECT t.*, p.name AS project_name, p.system_key AS project_system_key, p.archived_at AS project_archived_at,
@@ -208,8 +208,22 @@ type TaskPatch = z.infer<typeof updateTaskInput>
  * Applies a last-write-wins patch inside an existing mutation. Shared by update, claim and completion.
  * Returns the recorded field changes (empty when nothing changed).
  */
-export function applyTaskPatch(m: Mutation, actor: Actor, row: TaskRow, patch: TaskPatch, verb = 'task.updated', extraData: Record<string, unknown> = {}) {
+export function applyTaskPatch(
+  m: Mutation,
+  actor: Actor,
+  row: TaskRow,
+  input: TaskPatch,
+  verb = 'task.updated',
+  extraData: Record<string, unknown> = {},
+): { changes: Record<string, { from: unknown; to: unknown }>; activityId: string | null } {
   if (row.archived_at) throw new AliceError('INVALID_STATE', `Task ${row.id} is archived; restore it before editing`)
+  const { expectedNodeId, ...patch } = input
+  // งานที่เดินตาม workflow: done = จบขั้นปัจจุบัน แล้ว task เดียวกันเข้าขั้นถัดไป
+  if (patch.status === 'done' && row.status !== 'done' && finishCurrentStep(m, actor, row, expectedNodeId)) {
+    const rest = { ...patch, status: undefined, assigneeId: undefined }
+    const changes: Record<string, { from: unknown; to: unknown }> = Object.values(rest).some((v) => v !== undefined) ? applyTaskPatch(m, actor, requireTaskRow(m.db, m.workspaceId, row.id), rest, verb, extraData).changes : {}
+    return { changes, activityId: null as string | null }
+  }
   const current = {
     title: row.title,
     description: row.description,
