@@ -121,7 +121,10 @@ export const CORE_TOOLS = [
   defineTool({
     name: 'create_task',
     title: 'Create task',
-    description: 'Create a task. Only title is required; without projectId it goes to the Untitled project. Agents cannot create tasks as done.',
+    description:
+      'Create a task. Only title is required; without projectId it goes to the Untitled project. Agents cannot create tasks as done. ' +
+      'The task follows the project Default workflow unless workflowTemplateId names another published one (see list_workflows); it cannot change later. ' +
+      'task.workflow.step shows the current step when the workflow has steps.',
     input: createTaskInput,
     handler: (ctx, actor, input) => createTask(ctx, actor, input),
   }),

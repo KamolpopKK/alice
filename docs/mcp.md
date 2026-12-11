@@ -56,8 +56,12 @@ Ordering is deterministic.
   — array filters match any value; `assigneeId` accepts `"me"` and `"none"`. Relationship filters: `parentId` (children),
   `blockersOf` (tasks blocking the given task), `dependentsOf` (tasks the given task blocks).
 - `get_task { id }`
-- `create_task { title, description?, projectId?, status?, priority?, dueAt?, assigneeId?, labels?, parentId? }` — without
-  `projectId` the task goes to `Untitled`.
+- `create_task { title, description?, projectId?, status?, priority?, dueAt?, assigneeId?, labels?, parentId?, workflowTemplateId? }`
+  — without `projectId` the task goes to `Untitled`. The task follows the project's Default workflow unless
+  `workflowTemplateId` names another published one (see `list_workflows`); it cannot change later.
+- Every task result carries `workflow { templateId, name, version, runId, runStatus, step }`; `step` is the current
+  step (`nodeId`, `title`, `index`, `total`, `kind: "work" | "review"`, `round`, `skill`, `evidence`) or `null`.
+  `get_task_context` returns the same on its `task`.
 - `update_task { id, ...fields }` — last write wins; `null` clears `assigneeId`/`dueAt`. Agents cannot set `done`.
 - `archive_task { id }`, `restore_task { id }`
 - `claim_task { id }` — atomic: only an unarchived, unassigned `ready` task; assigns the caller and moves it to `in_progress`.
@@ -90,8 +94,9 @@ Ordering is deterministic.
   `budget.truncations` as `{ path, kind, total, returned, continuation: { tool, args } }`.
 - `add_comment { taskId, body }` — immutable, attributed; `@mentions` are plain text.
 - `list_comments { taskId, order?, cursor?, limit? }`
-- `complete_task { id, summary }` — summary required for agents; becomes a `completion_summary` comment referenced by
-  the `task.completed` activity event. Status, completion time, comment and activity commit atomically.
+- `complete_task { id, summary, expectedNodeId? }` — summary required for agents; becomes a `completion_summary` comment
+  referenced by the `task.completed` activity event. Status, completion time, comment and activity commit atomically.
+  On a task whose workflow has steps it finishes the current step instead (see Workflows below).
 - `request_approval { taskId, question, requestedOfId? }` — ask a person to approve before going on (a risky
   change, a spend, a decision not yours to make). Without `requestedOfId` anyone may decide. It shows under
   **Waiting for you** on Home. Only people decide, never the one who asked.
@@ -115,6 +120,16 @@ Task resources include `parentId`, `childCount` and `openBlockerCount`.
 
 Enums: status `backlog | ready | in_progress | blocked | done | canceled`; priority `none | low | medium | high | urgent`.
 
+### Workflows
+- `list_workflows { projectId }` — the published workflows a new task in the project can follow, the Default
+  first (`isDefault`), each with `version` and its steps in order (`nodeId`, `title`, `kind`, `skill`). Read-only.
+
+A task with workflow steps moves through them as one task. `complete_task` on a work step hands the same task
+to the next step (`ready`, assigned to that step's holder); after the last step the task is done. Pass
+`expectedNodeId` (`task.workflow.step.nodeId`) to answer `CONFLICT` instead if the task has already moved on.
+Review steps are decided by people in Alice: `complete_task` answers `INVALID_STATE` there, and there is no
+tool to approve.
+
 ### Product Spec
 - `list_spec_files { projectId, ref? }` — files of the project's spec folder in GitLab at a branch, tag or
   commit (the connected branch by default), with the `commitSha` it was read at.
@@ -126,9 +141,8 @@ Enums: status `backlog | ready | in_progress | blocked | done | canceled`; prior
 - `list_spec_snapshots { runId }` and `get_spec_diff { runId, snapshotId }` — the recorded revisions and the
   spec diff of one, read from GitLab.
 
-In a workflow run, `complete_task` finishes a step and hands on to the next. It answers `INVALID_STATE` for a
-review step (people approve those in Alice), for a step waiting for its spec review, and for the run's own
-task; see [Spec Gate](client-api.md#spec-gate).
+With a Product Spec, `complete_task` also answers `INVALID_STATE` while the spec waits for a new approval
+after it changed; see [Spec Gate](client-api.md#spec-gate).
 
 Only readers the workspace owner allowed may use them (`FORBIDDEN` otherwise); `UPSTREAM_UNAVAILABLE` means
 GitLab could not be reached. See [Product Spec](client-api.md#product-spec).

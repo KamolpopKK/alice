@@ -110,6 +110,8 @@ alice project list
 alice project create --name "Mobile app" --description-file brief.md --label mobile
 alice task list --status ready --assignee me --project "Mobile app"
 alice task create --title "Design onboarding" --project "Mobile app" --priority high --due 2030-01-15 --description-file -
+alice task create --title "Fix refunds" --project "Mobile app" --workflow Hotfix   # the project Default otherwise
+alice task show tsk_…                # Workflow and current Step, e.g. "Spec · 2/5"
 alice task claim tsk_…               # ready + unassigned → in progress, assigned to you
 alice task comment tsk_… --body-file notes.md
 alice task complete tsk_… --summary "Flows approved"

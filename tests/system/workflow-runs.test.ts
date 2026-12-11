@@ -144,6 +144,37 @@ describe('workflow runs', () => {
     await owner.put(`${V1}/projects/${projectId}/default-workflow`, { templateId: basicId })
   })
 
+  it('lets an agent pick a workflow, see its current step and finish steps over MCP', async () => {
+    const listed = await mcp.ok<{ items: Workflow.WorkflowChoice[] }>('list_workflows', { projectId })
+    expect(listed.items[0]).toMatchObject({ name: 'Basic', isDefault: true, steps: [] })
+    expect(listed.items.find((w) => w.id === templateId)).toMatchObject({
+      isDefault: false,
+      version: 2,
+      steps: [
+        { nodeId: 'spec', kind: 'work', skill: 'alice-spec' },
+        { nodeId: 'review', kind: 'review' },
+        { nodeId: 'build', kind: 'work' },
+      ],
+    })
+    expect((await mcp.client.listTools()).tools.find((t) => t.name === 'list_workflows')!.annotations?.readOnlyHint).toBe(true)
+
+    // ไม่ระบุ workflow → Default, ระบุ → ตัวที่เลือก
+    const plain = await mcp.ok<{ task: Contract.Task }>('create_task', { title: 'Agent plain', projectId })
+    expect(plain.task.workflow).toMatchObject({ name: 'Basic', step: null })
+    const chosen = await mcp.ok<{ task: Contract.Task }>('create_task', { title: 'Agent feature', projectId, workflowTemplateId: templateId })
+    expect(chosen.task.workflow).toMatchObject({ templateId, runStatus: 'active', step: { nodeId: 'spec', index: 1, total: 3 } })
+
+    const context = await mcp.ok<{ task: Contract.Task }>('get_task_context', { id: chosen.task.id })
+    expect(context.task.workflow).toMatchObject({
+      runId: expect.stringMatching(/^wfr_/),
+      step: { title: 'Write and agree the spec', kind: 'work', skill: 'alice-spec', evidence: ['Spec diff on the MR'] },
+    })
+    // complete_task จบขั้น ไม่ได้ปิดงาน และรีวิวต้องให้คนตัดสิน
+    const next = await mcp.ok<{ task: Contract.Task }>('complete_task', { id: chosen.task.id, summary: 'Spec ready', expectedNodeId: 'spec' })
+    expect(next.task).toMatchObject({ status: 'ready', assignee: { id: miraId }, workflow: { step: { nodeId: 'review', kind: 'review' } } })
+    expect((await mcp.call('complete_task', { id: chosen.task.id, summary: 'Approve it myself' })).error?.code).toBe('INVALID_STATE')
+  })
+
   it('leaves tasks outside a run working exactly as before', async () => {
     const plain = await newTask('Plain work')
     const claimed = await mcp.ok<{ task: Contract.Task }>('claim_task', { id: plain.id })

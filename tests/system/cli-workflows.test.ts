@@ -124,6 +124,26 @@ describe('alice CLI domain workflows', () => {
     expect(detail.stdout).toContain('completion summary')
   })
 
+  it('creates a task on a named workflow and shows its current step', async () => {
+    const project = (await owner.post<ClientContract.ProjectResult>('/client/v1/projects', { name: 'Payments CLI' })).body.project
+    const t = (await owner.post<{ template: { id: string; draftRevision: number } }>(`/client/v1/projects/${project.id}/workflow-templates`, { name: 'Hotfix' })).body.template
+    await owner.post(`/client/v1/workflow-templates/${t.id}/publish`, { draftRevision: t.draftRevision })
+
+    const plain = await json(['task', 'create', '--title', 'Plain change', '--project', 'Payments CLI'])
+    expect(plain.workflow).toMatchObject({ name: 'Basic', step: null })
+    const hotfix = await json(['task', 'create', '--title', 'Fix refunds', '--project', 'Payments CLI', '--workflow', 'hotfix'])
+    expect(hotfix.workflow).toMatchObject({ templateId: t.id, name: 'Hotfix', step: { title: 'Step 1', index: 1, total: 1 } })
+    expect((await json(['task', 'create', '--title', 'By id', '--workflow', t.id, '--project', project.id])).workflow.templateId).toBe(t.id)
+
+    const shown = await run(['task', 'show', hotfix.id])
+    expect(shown.stdout).toMatch(/Workflow\s+Hotfix v1/)
+    expect(shown.stdout).toMatch(/Step\s+Step 1 · 1\/1/)
+    const unknown = await run(['task', 'create', '--title', 'Nope', '--project', 'Payments CLI', '--workflow', 'Missing'])
+    expect(unknown.code).not.toBe(0)
+    expect(unknown.stderr).toContain('No published workflow named "Missing"')
+    expect((await run(['task', 'create', '--title', 'Nope', '--workflow', 'Hotfix'])).stderr).toContain('--project')
+  })
+
   it('pages automatically within an explicit bound', async () => {
     for (let i = 0; i < 7; i++) await json(['task', 'create', '--title', `Paged ${i}`, '--label', 'paged'])
     const first = await run(['task', 'list', '--label', 'paged', '--limit', '3', '--json'])

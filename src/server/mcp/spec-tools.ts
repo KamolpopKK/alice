@@ -3,10 +3,22 @@ import { idSchema } from '../../shared/contracts'
 import { linkSpecMergeRequestInput, listSpecFilesInput, readSpecFileInput } from '../../shared/product-spec'
 import { listSpecFiles, readSpecFile } from '../domain/product-spec'
 import { getSpecDiff, linkSpecMergeRequest, listSpecSnapshots } from '../domain/spec-snapshots'
+import { listWorkflowChoices } from '../domain/workflows'
 import { defineTool } from './registry'
 
 // Product Spec อ่านอย่างเดียว: ตรวจสิทธิ์คนอ่านเหมือน Client API ทุกครั้ง
 export const SPEC_TOOLS = [
+  defineTool({
+    name: 'list_workflows',
+    title: 'List workflows',
+    description:
+      'List the published workflows a new task in a project can follow, the project Default first (isDefault), each with its steps in order ' +
+      '(title, kind "work" or "review", skill). Pass a workflow id as create_task.workflowTemplateId to use one; without it a task follows the Default. ' +
+      'A task keeps its workflow; to use another, create a new task.',
+    input: z.object({ projectId: idSchema }).strict(),
+    readOnly: true,
+    handler: (ctx, _actor, { projectId }) => listWorkflowChoices(ctx, projectId),
+  }),
   defineTool({
     name: 'list_spec_files',
     title: 'List Product Spec files',

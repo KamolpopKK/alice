@@ -246,7 +246,7 @@ describe('spec gate', () => {
     const viaHttp = await agentClient(app, writer).post<Err>(`${V1}/workflow-runs/${run.id}/steps/review/decision`, { decision: 'approve' })
     expect([401, 403]).toContain(viaHttp.status)
     const tools = (await writerMcp.client.listTools()).tools.map((t) => t.name)
-    expect(tools.filter((n) => /workflow|decid|decision|approve_step/.test(n))).toEqual([])
+    expect(tools.filter((n) => /decid|decision|approve_step/.test(n))).toEqual([])
     expect((await getRun(run.id)).currentNodeId).toBe('review')
   })
 

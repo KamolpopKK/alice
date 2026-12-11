@@ -370,11 +370,10 @@ routes; everyone else gets `FORBIDDEN`.
 Capability `spec-gate`. Workflow runs move on by these rules, whichever client changes a task (the web app,
 the Client API, MCP or a Task Pad):
 
-- **Steps hand on.** Finishing a step's task finishes the step and opens the next one, once. Finishing the
-  last step finishes the run, and the run's own task is marked done. That task cannot be marked done or
-  canceled while its run is active (`INVALID_STATE`), and a step's task cannot be canceled on its own.
-- **Reviews are decided, not completed.** A step with approvers is a review. Its task cannot be marked done
-  (`INVALID_STATE`); an approver calls `POST /workflow-runs/:id/steps/:nodeId/decision` with
+- **Steps hand on.** Marking the task done on a work step finishes the step and moves the same task to the
+  next one. Finishing the last step finishes the run and the task. Canceling the task cancels its run.
+- **Reviews are decided, not completed.** A step with approvers is a review; while the task is there it is
+  assigned to an approver and cannot be marked done (`INVALID_STATE`); an approver calls `POST /workflow-runs/:id/steps/:nodeId/decision` with
   `{ decision: "approve" | "request_changes", snapshotId?, note? }`. Only the step's approvers decide
   (`FORBIDDEN`), and only while the step is open.
   - **Approving with a connected spec** needs `snapshotId` to be the run's latest spec snapshot (see
@@ -385,16 +384,15 @@ the Client API, MCP or a Task Pad):
   - **A disconnected spec keeps the gate closed.** A run started while the project had a spec, or active when
     one was connected, stays under the gate. If the owner disconnects the spec, approving its reviews answers
     `INVALID_STATE` until the spec is connected again; requesting changes still works.
-  - **Requesting changes** reopens the step the workflow sends work back to, with a new task and `round`
-    increased; the steps in between lock again. Earlier rounds' tasks stay closed as history.
+  - **Requesting changes** moves the task back to the step the workflow sends work back to, for a new
+    `round`, to the person who last held it, with the note posted as a comment; the steps in between lock
+    again.
   - Deciding the same round again with the same decision answers `200` with the recorded decision
     (`created: false`) and opens nothing twice; a different decision for a decided round answers
     `INVALID_STATE`. Decisions are listed in `run.decisions` and never removed.
-- **Later steps wait for the review.** A step after a review cannot start (`in_progress`) or finish until
-  that review is approved. When a newly linked spec snapshot changes the spec files of the approved revision,
-  the review opens again for a new round; steps after it keep their tasks and work but show `blockedReason`
-  and cannot finish until the review is approved again. Linking a head that only changes code keeps the
-  approval.
+- **A changed spec goes back to review.** When a newly linked spec snapshot changes the spec files of the
+  approved revision, the task moves back to that review for a new round; once approved again it returns to
+  whoever held the later step. Linking a head that only changes code keeps the approval.
 - **Activity.** `workflow_step.done`, `workflow_step.approved`, `workflow_step.changes_requested`,
   `workflow_run.spec_review_required` and `workflow_run.completed` on the run.
 

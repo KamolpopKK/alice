@@ -1,4 +1,5 @@
 import { TASK_PRIORITIES, TASK_SORTS, TASK_STATUSES, type Task } from '../../shared/contracts'
+import type { AliceClient } from '../../client'
 import { CliContext, parseCommand } from '../context'
 import { CliError } from '../errors'
 import { confirm } from '../output'
@@ -12,6 +13,7 @@ export const TASK_HELP = `Usage: alice task <command>
   show ID [--comments]             context ID [--max-chars N]   (task, project, relations, documents, recent comments)
   create --title TITLE [--description TEXT | --description-file PATH|-] [--project ID|NAME]
          [--status S] [--priority P] [--due YYYY-MM-DD] [--assignee ID|NAME|me] [--label L]... [--parent ID]
+         [--workflow ID|NAME]   (a published workflow of the project; the project Default otherwise)
   update ID [--title] [--description | --description-file] [--project] [--status] [--priority]
             [--due DATE | --no-due] [--label L]... [--clear-labels]
   assign ID ACTOR|me|none          claim ID
@@ -58,6 +60,13 @@ export async function taskCommand(ctx: CliContext, args: string[]): Promise<numb
         ['Assignee', t.assignee ? `${t.assignee.displayName}${t.assignee.kind === 'agent' ? ' (agent)' : ''}` : null],
         ['Due', shortDate(t.dueAt)],
         ['Labels', t.labels.join(', ')],
+        ['Workflow', t.workflow ? `${t.workflow.name} v${t.workflow.version}${t.workflow.runStatus && t.workflow.runStatus !== 'active' ? ` (${t.workflow.runStatus})` : ''}` : null],
+        [
+          'Step',
+          t.workflow?.step
+            ? `${t.workflow.step.title} · ${t.workflow.step.index}/${t.workflow.step.total}${t.workflow.step.kind === 'review' ? ' (review)' : ''}${t.workflow.step.round > 1 ? `, round ${t.workflow.step.round}` : ''}`
+            : null,
+        ],
         ['Parent', t.parentId],
         ['Subtasks', t.childCount],
         ['Open blockers', t.openBlockerCount],
@@ -147,15 +156,18 @@ export async function taskCommand(ctx: CliContext, args: string[]): Promise<numb
         assignee: { type: 'string' },
         label: { type: 'string', multiple: true },
         parent: { type: 'string' },
+        workflow: { type: 'string' },
       })
       if (!values.title) throw new CliError('--title is required')
       checkEnum(values.status, TASK_STATUSES, '--status')
       checkEnum(values.priority, TASK_PRIORITIES, '--priority')
       const c = client()
+      const projectId = values.project ? await resolveProject(c, values.project) : undefined
       const res = await c.tasks.create({
         title: values.title,
         description: readMarkdown(values.description, values['description-file'], 'description') ?? '',
-        projectId: values.project ? await resolveProject(c, values.project) : undefined,
+        projectId,
+        workflowTemplateId: values.workflow ? await resolveWorkflow(c, projectId, values.workflow) : undefined,
         status: values.status as Task['status'] | undefined,
         priority: values.priority as Task['priority'] | undefined,
         dueAt: values.due,
@@ -354,4 +366,15 @@ export function activityColumns() {
     { header: 'VERB', value: (e: { verb: string }) => e.verb },
     { header: 'RESOURCE', value: (e: { resourceType: string; resourceId: string }) => `${e.resourceType} ${e.resourceId}` },
   ]
+}
+
+/** A workflow by id, or by exact name (case-insensitive) among the project's published workflows. */
+async function resolveWorkflow(c: AliceClient, projectId: string | undefined, value: string): Promise<string> {
+  if (value.startsWith('wft_')) return value
+  if (!projectId) throw new CliError('--workflow NAME needs --project; or pass the workflow id')
+  const all = await c.workflowTemplates.list(projectId)
+  const matches = all.filter((t) => t.latestVersion && t.name.toLowerCase() === value.toLowerCase())
+  if (matches.length === 1) return matches[0].id
+  const names = all.filter((t) => t.latestVersion).map((t) => t.name)
+  throw new CliError(matches.length ? `More than one workflow is named "${value}"; pass its id` : `No published workflow named "${value}" in this project (have: ${names.join(', ') || 'none'})`)
 }
