@@ -257,6 +257,8 @@ export interface WorkflowTemplateSummary {
   isDefault: boolean
   /** The latest published version has at least one step (false when nothing is published). */
   hasSteps: boolean
+  /** Whether the signed-in person may publish this template and make it the Default. */
+  canPublish: boolean
   createdAt: string
   updatedAt: string
   updatedBy: ActorRef | null
@@ -268,8 +270,6 @@ export interface WorkflowTemplate extends WorkflowTemplateSummary {
   issues: WorkflowGraphIssue[]
   /** People besides the workspace owner who may publish this template. */
   publishers: ActorRef[]
-  /** Whether the signed-in person may publish. */
-  canPublish: boolean
   versions: WorkflowVersionSummary[]
 }
 

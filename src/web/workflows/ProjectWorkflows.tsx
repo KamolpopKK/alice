@@ -22,6 +22,13 @@ export function ProjectWorkflows({ project }: { project: Project }) {
       navigate(`/projects/${project.id}/workflows/${t.id}`)
     },
   })
+  const makeDefault = useMutation({
+    mutationFn: (templateId: string) => client.workflowTemplates.setDefault(project.id, templateId),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['workflow-templates'] })
+      void qc.invalidateQueries({ queryKey: ['projects'] })
+    },
+  })
   if (templates.isLoading) return <Skeleton lines={3} />
   if (templates.error)
     return (
@@ -58,6 +65,8 @@ export function ProjectWorkflows({ project }: { project: Project }) {
           </div>
         </form>
       )}
+      {makeDefault.error && <FieldMessage tone="error">{errorText(makeDefault.error)}</FieldMessage>}
+      <p className="resource-meta">New tasks follow the Default unless they choose another workflow; existing tasks keep theirs.</p>
       {items.length === 0 ? (
         <EmptyState title="No workflow templates">A template lists the steps work goes through, who does each one and who approves it.</EmptyState>
       ) : (
@@ -70,9 +79,15 @@ export function ProjectWorkflows({ project }: { project: Project }) {
               text={t.description || undefined}
               meta={
                 <>
+                  {t.isDefault && <Badge tone="info">Default</Badge>}
                   {t.latestVersion ? <Badge tone="success">Version {t.latestVersion.version}</Badge> : <Badge>Not published</Badge>}
                   {t.latestVersion && t.hasUnpublishedChanges && <Badge tone="info">Unpublished changes</Badge>}
                   <span>Updated {formatDate(t.updatedAt)}</span>
+                  {t.latestVersion && !t.isDefault && t.canPublish && !project.archivedAt && (
+                    <Button size="sm" aria-label={`Make ${t.name} the default workflow`} loading={makeDefault.isPending && makeDefault.variables === t.id} onClick={() => makeDefault.mutate(t.id)}>
+                      Make default
+                    </Button>
+                  )}
                 </>
               }
             />

@@ -17,7 +17,7 @@ export const SPEC_TOOLS = [
       'A task keeps its workflow; to use another, create a new task.',
     input: z.object({ projectId: idSchema }).strict(),
     readOnly: true,
-    handler: (ctx, _actor, { projectId }) => listWorkflowChoices(ctx, projectId),
+    handler: (ctx, actor, { projectId }) => listWorkflowChoices(ctx, actor, projectId),
   }),
   defineTool({
     name: 'list_spec_files',

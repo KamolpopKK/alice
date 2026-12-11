@@ -24,8 +24,7 @@ const idParam = z.object({ id: idSchema })
 /** Workflow templates (capability `workflow-templates`): Client API only. */
 export function registerWorkflowRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get('/projects/:id/workflow-templates', async (req) => {
-    requireAuth(req)
-    return { items: listWorkflowTemplates(ctx, parse(idParam, req.params).id) }
+    return { items: listWorkflowTemplates(ctx, requireAuth(req), parse(idParam, req.params).id) }
   })
   app.post('/projects/:id/workflow-templates', async (req, reply) =>
     reply.status(201).send(createWorkflowTemplate(ctx, requireAuth(req), parse(idParam, req.params).id, parse(createWorkflowTemplateInput, req.body))),
