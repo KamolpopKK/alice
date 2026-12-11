@@ -46,7 +46,7 @@ it('round-trips authoritative curation/history/review, exports without derived s
     documentInlineLinks?: unknown
     documentLinkIndexState?: unknown
   }
-  expect(exported.formatVersion).toBe(4)
+  expect(exported.formatVersion).toBe(5)
   expect(exported.knowledgeTopics).toMatchObject([{ id: t.id, revision: 3 }])
   expect(exported.knowledgeTopicDocuments.map((x) => x.documentId)).toEqual([d.id, target.id])
   expect(exported.documentInlineLinks).toBeUndefined()

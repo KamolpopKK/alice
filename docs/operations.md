@@ -345,10 +345,11 @@ backup. Desktop and CLI users sign in again once you upgrade back.
 docker compose exec alice alice-server export --out /data/exports/$(date +%F)
 ```
 
-Produces `workspace.json` using `alice-export` format v4 (all entities: actors, projects, project
-members, milestones, tasks, relationships, comments, document lifecycle metadata, tags, keywords,
-reviews, typed relations, revisions, links, knowledge topics, workflow templates with their published
-versions and publishers, workflow runs with steps, approval decisions and linked spec revisions,
+Produces `workspace.json` using `alice-export` format v5 (all entities: actors, projects with their
+Default workflow, project members, milestones, tasks with the workflow version each follows,
+relationships, comments, document lifecycle metadata, tags, keywords, reviews, typed relations,
+revisions, links, knowledge topics, workflow templates with their published versions and publishers,
+workflow runs with steps and who last held each step, approval decisions and linked spec revisions,
 Product Spec links and readers, and activity) and Markdown files under `documents/` and `tasks/` named
 `<slug>--<id>.md` with JSON front matter. Passwords, sessions and token hashes are never exported. A Product Spec link keeps only the
 credential's name (for example `spec`); the GitLab token stays in the server's environment.

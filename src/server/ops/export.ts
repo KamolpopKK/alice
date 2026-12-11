@@ -6,7 +6,7 @@ import { OpsError } from './errors'
 import { exportFileName } from './paths'
 
 export const EXPORT_FORMAT = 'alice-export'
-export const EXPORT_FORMAT_VERSION = 4
+export const EXPORT_FORMAT_VERSION = 5
 
 /** Streams a JSON document entity-by-entity so large workspaces never sit in memory at once. */
 class JsonWriter {
@@ -101,7 +101,8 @@ export function exportWorkspace(dbPath: string, outDir: string): ExportSummary {
     counts.projects = json.array(
       'projects',
       (function* () {
-        for (const p of iter<{ labels: string }>(`SELECT id, system_key AS systemKey, name, description, labels, start_date AS startDate, target_date AS targetDate, archived_at AS archivedAt, created_by AS createdBy,
+        for (const p of iter<{ labels: string }>(`SELECT id, system_key AS systemKey, name, description, labels, start_date AS startDate, target_date AS targetDate,
+          default_workflow_template_id AS defaultWorkflowTemplateId, archived_at AS archivedAt, created_by AS createdBy,
           updated_by AS updatedBy, created_at AS createdAt, updated_at AS updatedAt FROM projects ORDER BY created_at, id`))
           yield parseLabels(p)
       })(),
@@ -110,8 +111,8 @@ export function exportWorkspace(dbPath: string, outDir: string): ExportSummary {
       'tasks',
       (function* () {
         for (const t of iter<{ id: string; title: string; labels: string }>(`SELECT id, project_id AS projectId, parent_id AS parentId, title, description, status, priority, due_at AS dueAt,
-          assignee_id AS assigneeId, labels, completed_at AS completedAt, archived_at AS archivedAt, created_by AS createdBy, updated_by AS updatedBy,
-          created_at AS createdAt, updated_at AS updatedAt FROM tasks ORDER BY created_at, id`))
+          assignee_id AS assigneeId, labels, workflow_version_id AS workflowVersionId, completed_at AS completedAt, archived_at AS archivedAt,
+          created_by AS createdBy, updated_by AS updatedBy, created_at AS createdAt, updated_at AS updatedAt FROM tasks ORDER BY created_at, id`))
           yield { ...parseLabels(t), markdown: `tasks/${exportFileName(t.title, t.id)}` }
       })(),
     )
@@ -174,7 +175,7 @@ export function exportWorkspace(dbPath: string, outDir: string): ExportSummary {
       live_at AS liveAt, live_note AS liveNote, live_by AS liveBy, created_by AS createdBy, created_at AS createdAt, updated_at AS updatedAt FROM workflow_runs ORDER BY created_at, id`))
         yield { ...r, specGated: r.specGated === 1 }
     })())
-    counts.workflowRunSteps = json.array('workflowRunSteps', iter(`SELECT run_id AS runId, node_id AS nodeId, status, round, task_id AS taskId, updated_at AS updatedAt
+    counts.workflowRunSteps = json.array('workflowRunSteps', iter(`SELECT run_id AS runId, node_id AS nodeId, status, round, task_id AS taskId, last_assignee_id AS lastAssigneeId, updated_at AS updatedAt
       FROM workflow_run_steps ORDER BY run_id, node_id`))
     counts.workflowSpecSnapshots = json.array(
       'workflowSpecSnapshots',

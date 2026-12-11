@@ -24,6 +24,7 @@ describe('workspace export with workflows and Product Spec', () => {
   let miraId: string
   let projectId: string
   let runId: string
+  let taskId: string
 
   beforeAll(async () => {
     gitlab = await startFakeGitLab({
@@ -66,6 +67,7 @@ describe('workspace export with workflows and Product Spec', () => {
     const task = (await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: 'Add wallets', projectId, status: 'ready', workflowTemplateId: t.id })).body.task
     const run = (await owner.get<{ run: Workflow.WorkflowRun }>(`${V1}/workflow-runs/${task.workflow!.runId}`)).body.run
     runId = run.id
+    taskId = task.id
     const snap = await owner.post<{ snapshot: { id: string } }>(`${V1}/workflow-runs/${runId}/spec-snapshots`, { mergeRequestIid: 8 })
     expect(snap.status).toBe(201)
     await owner.patch(`${V1}/tasks/${task.id}`, { status: 'done' })
@@ -83,7 +85,7 @@ describe('workspace export with workflows and Product Spec', () => {
     expect(res.status, res.stderr).toBe(0)
     const raw = fs.readFileSync(path.join(out, 'workspace.json'), 'utf8')
     const data = JSON.parse(raw) as Record<string, Rows> & { formatVersion: number }
-    expect(data.formatVersion).toBe(4)
+    expect(data.formatVersion).toBe(5)
 
     expect(data.projectMembers).toEqual(expect.arrayContaining([expect.objectContaining({ projectId, actorId: miraId })]))
     expect(data.milestones).toEqual([expect.objectContaining({ projectId, title: 'Pilot', dueDate: '2027-01-15', completedAt: null })])
@@ -99,6 +101,14 @@ describe('workspace export with workflows and Product Spec', () => {
 
     expect(data.workflowRuns).toEqual([expect.objectContaining({ id: runId, projectId, templateId: template.id, status: 'done', specGated: true })])
     expect(data.workflowRunSteps.map((s) => [s.nodeId, s.status])).toEqual(expect.arrayContaining([['spec', 'done'], ['review', 'done']]))
+    // v5: Default ของโปรเจกต์, workflow ที่ task ผูก และคนถือขั้นล่าสุด
+    const project = data.projects.find((p) => p.id === projectId)!
+    const basic = data.workflowTemplates.find((t) => t.projectId === projectId && t.name === 'Basic')!
+    expect(project.defaultWorkflowTemplateId).toBe(basic.id)
+    const version = data.workflowTemplateVersions.find((v) => v.templateId === template.id)!
+    expect(data.tasks.find((t) => t.id === taskId)).toMatchObject({ workflowVersionId: version.id })
+    expect(data.tasks.every((t) => typeof t.workflowVersionId === 'string')).toBe(true)
+    expect(data.workflowRunSteps.find((s) => s.nodeId === 'review')).toMatchObject({ lastAssigneeId: miraId, taskId: null })
     const [snapshot] = data.workflowSpecSnapshots
     expect(snapshot).toMatchObject({ runId, mrIid: 8, mrDraft: expect.any(Boolean), headSha: SPEC_HEAD, files: expect.any(Array) })
     expect(data.workflowStepDecisions).toEqual([
