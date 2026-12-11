@@ -146,6 +146,12 @@ the app.
    and becomes a comment: state what was delivered, where it is (links, files, PRs), and any
    follow-ups. Do not set `status: "done"` with `update_task` — agents must use `complete_task`.
    If the work spawned follow-ups, create them with `create_task` (optionally `parentId`).
+8. **Workflow steps.** A task may follow a workflow with steps; `task.workflow.step` (in `get_task` and
+   `get_task_context`) names the current step, its `skill`, the `evidence` to attach and whether it is a
+   `review`. On a work step, `complete_task` finishes only that step: the same task moves to the next
+   step and its person, so pass `expectedNodeId` (the step's `nodeId`) and attach the step's evidence in the
+   summary. A review step is decided by people in Alice; do not try to complete it. `list_workflows`
+   shows a project's workflows; `create_task.workflowTemplateId` picks one, otherwise the Default applies.
 
 ## Working through an approved plan
 

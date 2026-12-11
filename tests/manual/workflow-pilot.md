@@ -65,23 +65,26 @@ about 10 seconds and answers 502, and approvals stay closed (check 6.4).
 
 ## 3. End-to-end run (BA → QA)
 
+One task goes through every step; no step subtasks are created.
+
 | # | Who | Do | Expected |
 |---|---|---|---|
-| 3.1 | BA | New task in the project → **Workflow → Follow a workflow → Start workflow** | One task per step is created; Write the spec is ready, later steps locked with "Waiting for …". |
+| 3.0 | Owner | **Workflows → Make default** on the published template (or leave Basic and choose it per task) | The Default badge moves; tasks created before keep their workflow. |
+| 3.1 | BA | **New task** in the project; **Workflow** shows the template (Default preselected) → Create | The task page's Workflow section says "Now at “Write the spec”, step 1 of 5"; the board card shows "Write the spec · 1/5". No subtasks. |
 | 3.2 | BA | Change the spec on a new branch in the sandbox and open a **Draft** MR (Web on GitLab, or Desktop check 4) | MR exists on GitLab. |
-| 3.3 | BA | Run page → **Spec review → Merge request number → Link merge request** | The spec diff from GitLab appears; only spec-folder files are listed. |
-| 3.4 | BA | Mark the Write the spec task **Done** | Run moves to Review the spec. |
-| 3.5 | Anyone not an approver | Try to finish Review the spec from its task | Refused: a review finishes only through an approver's decision. |
-| 3.6 | Agent (MCP) | Try to approve | Refused: only people approve workflow steps. |
-| 3.7 | Approver | **Your decision → Request changes** with a note | Run returns to Write the spec, round 2; Review is locked again. |
-| 3.8 | BA | Push a new commit to the MR, **Link merge request** again, mark Done | A newer revision is shown as latest. |
-| 3.9 | Approver | Approve | Approved against the latest MR head; Implement opens. |
-| 3.10 | BA | Push another spec commit to the MR after approval | Review opens again and later steps wait, keeping their work, until it is approved again. |
-| 3.11 | Dev | Implement, push code to the sandbox, mark Implement Done | Run moves to Verify. |
+| 3.3 | BA | Run page (**Workflow → template link**) → **Spec review → Merge request number → Link merge request** | The spec diff from GitLab appears; only spec-folder files are listed. |
+| 3.4 | BA | Task page → **Finish Write the spec →** | The same task is at Review the spec, ready, assigned to the approver. |
+| 3.5 | Anyone not an approver | Open the task | No Finish button; the section says who the review waits for. |
+| 3.6 | Agent (MCP) | `complete_task` on the task | Refused (`INVALID_STATE`): only people decide reviews, and MCP has no approve tool. |
+| 3.7 | Approver | Task page → **Your decision → Request changes** with a note | The task is back at Write the spec, round 2, assigned to the BA, with the note as a comment. |
+| 3.8 | BA | Push a new commit to the MR, **Link merge request** again, **Finish Write the spec →** | A newer revision is shown as latest; the task is at Review again. |
+| 3.9 | Approver | Approve on the task page | Approved against the latest MR head; the task moves to Implement, assigned to the Dev. |
+| 3.10 | BA | Push another spec commit to the MR after approval, link it | The task goes back to Review; once approved again it returns to the Dev at Implement. |
+| 3.11 | Dev | Implement, push code to the sandbox, **Finish Implement →** | The task is at Verify, assigned to QA. |
 | 3.12 | QA | Approve Verify with no SHA, then a SHA that does not exist | Both refused (needs a commit; GitLab does not know it). |
-| 3.13 | QA | Approve Verify with the real code commit SHA | Approved; the decision shows the commit. |
-| 3.14 | QA / Owner | Merge the MR on GitLab, then **Merged merge request number** | Merged is recorded only after GitLab confirms the MR is merged. |
-| 3.15 | Owner | **Where it is live** | Live is recorded with the person who confirmed it; the run and the main task are done. |
+| 3.13 | QA | Approve Verify with the real code commit SHA | Approved; the decision shows the commit; the task is done. |
+| 3.14 | QA / Owner | Merge the MR on GitLab, then Run page → **Merged merge request number** | Merged is recorded only after GitLab confirms the MR is merged. |
+| 3.15 | Owner | **Where it is live** | Live is recorded with the person who confirmed it. |
 
 A bug fix variant: at 3.3 link nothing; at Review fill **Spec needs no change because…** and approve.
 The decision records the default branch head and the reason.
@@ -103,7 +106,8 @@ sandbox repository.
 ## 5. Keyboard (Chrome and Desktop)
 
 With the keyboard only: create and publish a template (the **Steps in order** list, not the canvas),
-start a run, link an MR, approve and request changes, record Merged and Live. Every control is
+create a task on the workflow, finish a step, link an MR, approve and request changes on the task page,
+make another workflow the Default, record Merged and Live. Every control is
 reachable with Tab, has a visible focus ring and a name a screen reader announces.
 
 ## 6. Security
