@@ -183,4 +183,18 @@ test('a task follows a published workflow and its run shows the current and lock
   await expect(details).toContainText('Spec diff')
   await details.getByRole('link', { name: 'Refunds' }).click()
   await expect(page.getByRole('heading', { name: 'Refunds', level: 1 })).toBeVisible()
+
+  // ทำงานแต่ละขั้นจากหน้า task: ขั้นปัจจุบันบอกหลักฐาน แล้วปุ่ม Finish พา task เดิมไปขั้นถัดไป
+  await expect(section).toContainText('Now at “Write the spec”, step 1 of 2.')
+  await expect(section).toContainText('Spec diff')
+  await page.getByRole('button', { name: 'Finish Write the spec →' }).click()
+  await page.getByLabel('What was done in this step (optional)').fill('Spec drafted')
+  await page.getByRole('button', { name: 'Finish Write the spec →' }).click()
+  await expect(section).toContainText('Now at “Implement”, step 2 of 2.')
+  await expect(section.getByRole('listitem')).toHaveText([/Write the spec\s*Done/, /Implement\s*Ready/])
+  await expect(page.getByRole('button', { name: 'Finish Implement and complete' })).toBeVisible()
+
+  // บอร์ดและรายการแสดงป้ายขั้น
+  await page.goto(`${app.url}/projects/${project.id}`)
+  await expect(page.getByText('Implement · 2/2').first()).toBeVisible()
 })

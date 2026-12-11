@@ -81,26 +81,37 @@ export function Comments({ task }: { task: Task }) {
   )
 }
 
-/** Human completion with an optional summary (agents must use complete_task with a summary). */
+/**
+ * Human completion with an optional summary (agents must use complete_task with a summary). On a task at a
+ * workflow work step it finishes that step and the task moves on; review steps are decided in the Workflow
+ * section instead.
+ */
 export function CompleteTask({ task }: { task: Task }) {
   const qc = useQueryClient()
   const [open, setOpen] = useState(false)
   const [summary, setSummary] = useState('')
+  const step = task.workflow?.runStatus === 'active' ? task.workflow.step : null
   const complete = useMutation({
-    mutationFn: () => client.tasks.complete(task.id, summary.trim() || undefined),
+    mutationFn: () => client.tasks.complete(task.id, summary.trim() || undefined, step?.nodeId),
     onSuccess: () => {
       setOpen(false)
       setSummary('')
+    },
+    // สำเร็จหรือขั้นเปลี่ยนไปแล้ว (CONFLICT) ก็โหลด task ใหม่ ให้ปุ่มตรงกับขั้นปัจจุบัน
+    onSettled: () => {
       void qc.invalidateQueries({ queryKey: ['task', task.id] })
+      void qc.invalidateQueries({ queryKey: ['task-workflow', task.id] })
       void qc.invalidateQueries({ queryKey: ['tasks'] })
     },
   })
-  if (task.status === 'done' || task.archivedAt) return null
+  if (task.status === 'done' || task.archivedAt || step?.kind === 'review') return null
+  const last = step && step.index === step.total
+  const action = step ? (last ? `Finish ${step.title} and complete` : `Finish ${step.title} →`) : 'Mark done'
   return (
     <div className="stack">
       {!open ? (
         <Button variant="primary" onClick={() => setOpen(true)}>
-          Complete task…
+          {step ? action : 'Complete task…'}
         </Button>
       ) : (
         <form
@@ -110,11 +121,11 @@ export function CompleteTask({ task }: { task: Task }) {
             complete.mutate()
           }}
         >
-          <TextArea label="Completion summary (optional)" rows={3} value={summary} onChange={(e) => setSummary(e.target.value)} autoFocus />
+          <TextArea label={step ? 'What was done in this step (optional)' : 'Completion summary (optional)'} rows={3} value={summary} onChange={(e) => setSummary(e.target.value)} autoFocus />
           <ErrorMessage error={complete.error} />
           <div className="task-edit-actions">
             <Button variant="primary" type="submit" loading={complete.isPending}>
-              Mark done
+              {action}
             </Button>
             <Button onClick={() => setOpen(false)}>Cancel</Button>
           </div>

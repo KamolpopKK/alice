@@ -52,6 +52,9 @@ function ReviewDecision({ run, step }: { run: WorkflowRun; step: WorkflowRunStep
     onSuccess: (r) => {
       qc.setQueryData(['workflow_run', run.id], r.run)
       void qc.invalidateQueries({ queryKey: ['spec-snapshots', run.id] })
+      void qc.invalidateQueries({ queryKey: ['task', run.task.id] })
+      void qc.invalidateQueries({ queryKey: ['task-workflow', run.task.id] })
+      void qc.invalidateQueries({ queryKey: ['tasks'] })
       setNote('')
     },
   })
@@ -353,31 +356,70 @@ export function WorkflowRunPage() {
   )
 }
 
-/** Task Detail section: the run this task belongs to. Tasks start their workflow when they are created. */
+/**
+ * Task Detail section: the workflow this task follows. The task itself moves through the steps; the current
+ * step shows its skill and evidence, and a review step offers its approvers the decision right here.
+ */
 export function TaskWorkflowSection({ task }: { task: Task }) {
   const enabled = useCapability('workflow-runs')
-  const workflow = useQuery({ queryKey: ['task-workflow', task.id], queryFn: () => client.workflowRuns.forTask(task.id), enabled })
-  if (!enabled || workflow.isLoading) return null
+  const hasRun = Boolean(task.workflow?.runId)
+  const workflow = useQuery({ queryKey: ['task-workflow', task.id, task.updatedAt], queryFn: () => client.workflowRuns.forTask(task.id), enabled: enabled && hasRun })
+  if (!enabled || !task.workflow || !hasRun) return null
   const headingId = `task-workflow-${task.id}`
-  const w = workflow.data
-  if (!w) return null
-  const run = w.run
-  const current = run.steps.find((s) => s.nodeId === run.currentNodeId)
+  const info = task.workflow
+  const run = workflow.data?.run
+  const current = run?.steps.find((s) => s.nodeId === run.currentNodeId)
+  const step = info.runStatus === 'active' ? info.step : null
   return (
     <section className="task-section" aria-labelledby={headingId}>
       <h2 id={headingId} className="task-section-title">
         Workflow
       </h2>
       <p>
-        Follows <Link to={`/workflow-runs/${run.id}`}>{run.template.name}</Link>, version {run.version.version}.
+        Follows {run ? <Link to={`/workflow-runs/${run.id}`}>{info.name}</Link> : info.name}, version {info.version}.{' '}
+        {step
+          ? `Now at “${step.title}”, step ${step.index} of ${step.total}${step.round > 1 ? `, round ${step.round}` : ''}.`
+          : info.runStatus === 'done'
+            ? 'Workflow finished.'
+            : info.runStatus === 'canceled'
+              ? 'Workflow canceled.'
+              : null}
       </p>
-      <ol className="wf-run-steps">
-        {run.steps.map((s) => (
-          <li key={s.nodeId} aria-current={s.nodeId === current?.nodeId ? 'step' : undefined}>
-            {s.task ? <Link to={`/tasks/${s.task.id}`}>{s.title}</Link> : s.title} <StepStatus status={s.status} />
-          </li>
-        ))}
-      </ol>
+      {workflow.isLoading && <Skeleton lines={2} />}
+      {run && (
+        <ol className="wf-run-steps" aria-label="Steps">
+          {run.steps.map((s) => (
+            <li key={s.nodeId} aria-current={s.nodeId === current?.nodeId ? 'step' : undefined}>
+              {s.title} {s.approvers.length > 0 && <span className="resource-meta">(review)</span>} <StepStatus status={s.status} />
+            </li>
+          ))}
+        </ol>
+      )}
+      {step && (
+        <dl className="task-detail-meta">
+          {step.skill && (
+            <>
+              <dt>Skill</dt>
+              <dd>
+                <code>{step.skill}</code>
+              </dd>
+            </>
+          )}
+          <dt>Evidence</dt>
+          <dd>{step.evidence.length ? step.evidence.join(', ') : 'None required'}</dd>
+          {step.kind === 'review' && current && (
+            <>
+              <dt>Waiting for</dt>
+              <dd>
+                {current.approvers.map((a) => (
+                  <ActorBadge key={a.id} actor={a} />
+                ))}
+              </dd>
+            </>
+          )}
+        </dl>
+      )}
+      {run && current && step?.kind === 'review' && <ReviewDecision run={run} step={current} />}
     </section>
   )
 }
