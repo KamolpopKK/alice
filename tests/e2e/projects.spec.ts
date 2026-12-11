@@ -131,7 +131,7 @@ test('a task follows a published workflow and its run shows the current and lock
   await signIn(page, app)
   await page.goto(`${app.url}/tasks/${task.id}`)
   const section = page.getByRole('region', { name: 'Workflow' })
-  await expect(section.getByLabel('Follow a workflow')).toHaveValue(template.id)
+  await section.getByLabel('Follow a workflow').selectOption(template.id)
   await section.getByRole('button', { name: 'Start workflow' }).click()
   await expect(section.getByText('Follows')).toBeVisible()
   await expect(section.getByRole('listitem')).toHaveText([/Write the spec\s*Ready/, /Implement\s*Locked/])

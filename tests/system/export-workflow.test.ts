@@ -90,9 +90,11 @@ describe('workspace export with workflows and Product Spec', () => {
     expect(data.specBindings).toEqual([expect.objectContaining({ projectId, gitlabProject: 'acme/checkout', specPath: 'specs', defaultBranch: 'main', credential: 'spec' })])
     expect(data.specReaders).toEqual([{ projectId, actorId: miraId }])
 
-    const [template] = data.workflowTemplates
+    // ทุกโปรเจกต์มี Basic ที่ระบบสร้างด้วย
+    expect(data.workflowTemplates.filter((t) => t.name === 'Basic').length).toBeGreaterThan(0)
+    const template = data.workflowTemplates.find((t) => t.name === 'Delivery')!
     expect(template).toMatchObject({ projectId, name: 'Delivery', draftGraph: { nodes: expect.any(Array), edges: expect.any(Array) } })
-    expect(data.workflowTemplateVersions).toEqual([expect.objectContaining({ templateId: template.id, version: 1, graph: expect.objectContaining({ nodes: expect.any(Array) }) })])
+    expect(data.workflowTemplateVersions.filter((v) => v.templateId === template.id)).toEqual([expect.objectContaining({ templateId: template.id, version: 1, graph: expect.objectContaining({ nodes: expect.any(Array) }) })])
     expect(data.workflowTemplatePublishers).toEqual([expect.objectContaining({ templateId: template.id, actorId: miraId })])
 
     expect(data.workflowRuns).toEqual([expect.objectContaining({ id: runId, projectId, templateId: template.id, status: 'done', specGated: true })])

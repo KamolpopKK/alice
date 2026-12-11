@@ -55,8 +55,20 @@ export function planPurge(db: DB, cutoffInput: string, scopes: PurgeScope[]): Pu
   const skippedProjects: string[] = []
   for (const p of candidates) {
     const remaining = ids(db, 'SELECT id FROM tasks WHERE project_id = ?', p).filter((t) => !purgedTasks.has(t))
-    // workflow template เก็บประวัติการเผยแพร่ไว้เป็นหลักฐาน: project ที่มี template จึงไม่ถูก purge
-    const keep = remaining.length > 0 || ids(db, 'SELECT id FROM workflow_templates WHERE project_id = ? LIMIT 1', p).length > 0
+    // workflow template ที่คนสร้าง/แก้/เผยแพร่ หรือมีงานผูกอยู่ เป็นหลักฐาน: project นั้นไม่ถูก purge
+    // ส่วน Basic ที่ระบบสร้างและไม่มีใครแตะ ลบไปพร้อม project ได้
+    const keep =
+      remaining.length > 0 ||
+      ids(
+        db,
+        `SELECT t.id FROM workflow_templates t WHERE t.project_id = ? AND (
+           t.created_by IS NOT NULL OR t.updated_by IS NOT NULL
+           OR EXISTS (SELECT 1 FROM workflow_template_versions v WHERE v.template_id = t.id AND v.published_by IS NOT NULL)
+           OR EXISTS (SELECT 1 FROM workflow_runs r WHERE r.template_id = t.id)
+           OR EXISTS (SELECT 1 FROM workflow_template_versions v JOIN tasks k ON k.workflow_version_id = v.id WHERE v.template_id = t.id AND k.project_id != t.project_id)
+         ) LIMIT 1`,
+        p,
+      ).length > 0
     ;(keep ? skippedProjects : projects).push(p)
   }
   const activityEvents = has('activity') ? (db.prepare('SELECT count(*) AS n FROM activity_events WHERE created_at < ?').get(cutoff) as { n: number }).n : 0
@@ -154,6 +166,10 @@ export function executePurge(dbPath: string, cutoff: string, scopes: PurgeScope[
         run('DELETE FROM project_documents WHERE project_id IN (?)', plan.projects)
         run('DELETE FROM project_spec_readers WHERE project_id IN (?)', plan.projects)
         run('DELETE FROM project_spec_bindings WHERE project_id IN (?)', plan.projects)
+        run('UPDATE projects SET default_workflow_template_id = NULL WHERE id IN (?)', plan.projects)
+        run('DELETE FROM workflow_template_versions WHERE template_id IN (SELECT id FROM workflow_templates WHERE project_id IN (?))', plan.projects)
+        run('DELETE FROM workflow_template_publishers WHERE template_id IN (SELECT id FROM workflow_templates WHERE project_id IN (?))', plan.projects)
+        run('DELETE FROM workflow_templates WHERE project_id IN (?)', plan.projects)
         run('DELETE FROM projects WHERE id IN (?)', plan.projects)
         if (plan.activityEvents > 0) db.prepare('DELETE FROM activity_events WHERE created_at < ?').run(plan.cutoff)
         db.prepare(`DELETE FROM installation WHERE key = 'maintenance_purge'`).run()

@@ -194,6 +194,8 @@ export interface Project {
   /** Planning dates (YYYY-MM-DD) or null. */
   startDate: string | null
   targetDate: string | null
+  /** The workflow new tasks follow unless they choose another (always set once the server has started). */
+  defaultWorkflowTemplateId: string | null
   createdAt: string
   updatedAt: string
   createdBy: ActorRef | null
