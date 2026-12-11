@@ -1,6 +1,8 @@
 import { BASIC_WORKFLOW_NAME, basicWorkflowGraph } from '../../shared/workflows'
 import type { DB } from '../db/database'
 import { newId, nowIso } from '../ids'
+import { Mutation } from './activity'
+import { afterTaskWrite } from './tasks'
 
 /*
  * Every project has a Default workflow. A project starts with "Basic" (Start → End, published as
@@ -32,7 +34,8 @@ export function insertBasicWorkflow(db: DB, workspaceId: string, projectId: stri
 
 /**
  * Brings older data up to the single-task workflow model. Idempotent; runs at every boot inside the
- * workspace transaction. Projects without a Default get Basic, and tasks without a workflow are bound.
+ * workspace transaction. Projects without a Default get Basic, runs that opened a task per step move to
+ * their own task, and tasks without a workflow are bound.
  */
 export function ensureWorkflowDefaults(db: DB, workspaceId: string): void {
   // ฐานข้อมูลที่ยังไม่ถึง migration 37 (เช่นระหว่างทดสอบการอัปเกรด) ยังไม่มีคอลัมน์ให้เติม
@@ -47,6 +50,8 @@ export function ensureWorkflowDefaults(db: DB, workspaceId: string): void {
        VALUES (?, ?, NULL, 'workflow_template.created', 'workflow_template', ?, ?, ?)`,
     ).run(newId('act'), workspaceId, templateId, JSON.stringify({ name: BASIC_WORKFLOW_NAME, projectId: p.id, system: true, default: true }), now)
   }
+
+  upgradeStepTasks(db, workspaceId)
 
   // task ที่ยังไม่ผูก workflow: งานของ run ใช้ version ของ run, งานขั้นของ run แบบเก่าใช้ version เดียวกัน, ที่เหลือใช้ Default ของโปรเจกต์
   db.prepare(
@@ -63,4 +68,45 @@ export function ensureWorkflowDefaults(db: DB, workspaceId: string): void {
        WHERE p.id = tasks.project_id ORDER BY v.version DESC LIMIT 1)
      WHERE workspace_id = ? AND workflow_version_id IS NULL`,
   ).run(workspaceId)
+}
+
+/**
+ * Runs from before the single-task model opened a subtask per step. The run's own task takes over the
+ * current step (its status and assignee), every step remembers who held it, and the step tasks are
+ * archived, never deleted; `workflow_run_steps.task_id` stays as history. Unarchived step tasks are the
+ * only marker, so running this again changes nothing.
+ */
+function upgradeStepTasks(db: DB, workspaceId: string): void {
+  const rows = db
+    .prepare(
+      `SELECT s.run_id, s.node_id, s.task_id, k.status, k.assignee_id, r.status AS run_status, r.current_node_id, r.task_id AS run_task_id
+       FROM workflow_run_steps s JOIN workflow_runs r ON r.id = s.run_id JOIN tasks k ON k.id = s.task_id
+       WHERE r.workspace_id = ? AND k.archived_at IS NULL
+       ORDER BY r.id, s.node_id`,
+    )
+    .all(workspaceId) as Array<{
+    run_id: string
+    node_id: string
+    task_id: string
+    status: string
+    assignee_id: string | null
+    run_status: string
+    current_node_id: string | null
+    run_task_id: string
+  }>
+  if (rows.length === 0) return
+  const m = new Mutation(db, workspaceId, null)
+  for (const row of rows) {
+    if (row.assignee_id) db.prepare('UPDATE workflow_run_steps SET last_assignee_id = ? WHERE run_id = ? AND node_id = ?').run(row.assignee_id, row.run_id, row.node_id)
+    if (row.run_status === 'active' && row.current_node_id === row.node_id) {
+      // งานหลักรับสถานะและคนถือของขั้นปัจจุบัน (ขั้นที่ปิดแล้วแต่ยังไม่ส่งต่อถือว่าพร้อมทำ)
+      const status = row.status === 'done' || row.status === 'canceled' ? 'ready' : row.status
+      db.prepare('UPDATE tasks SET status = ?, assignee_id = ?, updated_at = ? WHERE id = ?').run(status, row.assignee_id, m.now, row.run_task_id)
+      afterTaskWrite(m, row.run_task_id)
+      m.record({ verb: 'task.updated', resource: { type: 'task', id: row.run_task_id }, data: { source: 'workflow-upgrade', runId: row.run_id, nodeId: row.node_id, status, assigneeId: row.assignee_id } })
+    }
+    db.prepare('UPDATE tasks SET archived_at = ?, updated_at = ? WHERE id = ?').run(m.now, m.now, row.task_id)
+    afterTaskWrite(m, row.task_id)
+    m.record({ verb: 'task.archived', resource: { type: 'task', id: row.task_id }, data: { source: 'workflow-upgrade', runId: row.run_id, nodeId: row.node_id } })
+  }
 }
