@@ -326,8 +326,12 @@ export class AliceClient {
     activity: (id: string, page: { cursor?: string | null; limit?: number } = {}) => this.get<Page<ActivityEvent>>(`/tasks/${enc(id)}/activity`, page),
     comments: (id: string, page: { cursor?: string | null; limit?: number } = {}) => this.get<Page<Comment>>(`/tasks/${enc(id)}/comments`, page),
     comment: (id: string, body: string) => this.call<CommentResult>('POST', `/tasks/${enc(id)}/comments`, { body: { body }, idempotent: true }),
-    complete: (id: string, summary?: string) =>
-      this.call<CompletionResult>('POST', `/tasks/${enc(id)}/complete`, { body: summary === undefined ? {} : { summary }, idempotent: true }),
+    /** On a task whose workflow has steps this finishes the current step; `expectedNodeId` answers CONFLICT if the task moved on. */
+    complete: (id: string, summary?: string, expectedNodeId?: string) =>
+      this.call<CompletionResult>('POST', `/tasks/${enc(id)}/complete`, {
+        body: { ...(summary === undefined ? {} : { summary }), ...(expectedNodeId ? { expectedNodeId } : {}) },
+        idempotent: true,
+      }),
     context: (id: string, opts: Record<string, string | number> = {}) => this.get<TaskContext>(`/tasks/${enc(id)}/context`, opts),
     relations: (id: string) => this.get<TaskRelations>(`/tasks/${enc(id)}/relations`),
     setParent: (id: string, parentId: string | null) => this.call<TaskResult>('PUT', `/tasks/${enc(id)}/parent`, { body: { parentId } }),

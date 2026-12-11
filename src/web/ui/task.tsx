@@ -27,6 +27,15 @@ export function DueLabel({ label, tone = 'neutral' }: { label: string; tone?: Du
   )
 }
 
+/** Where a task is in its workflow: "‹step› · i/n", marked when the step is a review. */
+export function StepBadge({ label, review }: { label: string; review?: boolean }) {
+  return (
+    <Badge tone={review ? 'warning' : 'info'}>
+      {review ? `Review: ${label}` : label}
+    </Badge>
+  )
+}
+
 export function BlockedBadge({ children = 'Blocked' }: { children?: ReactNode }) {
   return (
     <Badge tone="danger" icon={Lock}>
@@ -66,6 +75,8 @@ export type TaskItemProps = {
   project?: string | null
   /** Text such as "Blocked" or "Blocked by 2"; shown last so it is read after the title. */
   blocked?: string | null
+  /** The workflow step the task is at, such as "Spec · 2/5". */
+  step?: { label: string; review?: boolean } | null
   layout?: 'card' | 'row'
   selected?: boolean
   /** Pending or failed mutation feedback shown next to this task. */
@@ -78,7 +89,7 @@ export type TaskItemProps = {
  * One task in a scan-friendly view. The content budget is fixed: title, status, assignee, meaningful
  * priority, relevant due date, project when needed and blocked state. Everything else is in Task Detail.
  */
-export function TaskItem({ title, status, assignee, priority, due, project, blocked, layout = 'card', selected, feedback, select }: TaskItemProps) {
+export function TaskItem({ title, status, assignee, priority, due, project, blocked, step, layout = 'card', selected, feedback, select }: TaskItemProps) {
   return (
     <div className={cx('ui-task', `ui-task--${layout}`, selected && 'is-selected')}>
       <div className="ui-task-title">
@@ -87,6 +98,7 @@ export function TaskItem({ title, status, assignee, priority, due, project, bloc
       </div>
       <div className="ui-task-meta">
         {status}
+        {step && <StepBadge label={step.label} review={step.review} />}
         {priority && <PriorityBadge priority={priority} />}
         {assignee && <AssigneeChip name={assignee.name} kind={assignee.kind} />}
         {project && <ProjectLabel name={project} />}

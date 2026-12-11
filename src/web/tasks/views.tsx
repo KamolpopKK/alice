@@ -17,7 +17,7 @@ import { Link } from 'react-router-dom'
 import { STATUS_LABELS, TASK_STATUSES, type Task, type TaskStatus } from '../../shared/contracts'
 import { IllustratedState } from '../brand'
 import { useMediaQuery } from '../pads/hooks'
-import { AssigneeChip, Banner, BlockedBadge, Button, DueLabel, EmptyState, FieldMessage, InlineSelect, PriorityBadge, ProjectLabel, Skeleton, Spinner, Table, TaskItem } from '../ui'
+import { AssigneeChip, Banner, BlockedBadge, Button, DueLabel, EmptyState, FieldMessage, InlineSelect, PriorityBadge, ProjectLabel, Skeleton, Spinner, StepBadge, Table, TaskItem } from '../ui'
 import { useStatusChange, useTaskPages } from './hooks'
 import { STATUS_OPTIONS, STATUS_TONE, blockedLabel, dueInfo, isOpen, meaningfulPriority } from './model'
 import { useHasTaskPanel, useTaskPanel } from './panel'
@@ -67,6 +67,12 @@ function useRowStatus(task: Task) {
   return { control, feedback }
 }
 
+/** The current workflow step as a short badge label, or null for tasks without one. */
+export function stepInfo(task: Task): { label: string; review: boolean } | null {
+  const s = task.workflow?.runStatus === 'active' ? task.workflow.step : null
+  return s ? { label: `${s.title} · ${s.index}/${s.total}`, review: s.kind === 'review' } : null
+}
+
 function TaskEntry({ task, layout, showProject = true }: { task: Task; layout: 'card' | 'row'; showProject?: boolean }) {
   const { taskId } = useTaskPanel()
   const status = useRowStatus(task)
@@ -81,6 +87,7 @@ function TaskEntry({ task, layout, showProject = true }: { task: Task; layout: '
       due={dueInfo(task)}
       project={showProject ? task.project.name : null}
       blocked={blockedLabel(task)}
+      step={stepInfo(task)}
       feedback={status.feedback}
       select={<SelectTask task={task} />}
     />
@@ -345,6 +352,7 @@ function TableRow({ task, showProject }: { task: Task; showProject: boolean }) {
   const due = dueInfo(task)
   const priority = meaningfulPriority(task)
   const blocked = blockedLabel(task)
+  const step = stepInfo(task)
   return (
     <tr className={taskId === task.id ? 'is-selected' : undefined}>
       {selectable && (
@@ -354,6 +362,7 @@ function TableRow({ task, showProject }: { task: Task; showProject: boolean }) {
       )}
       <td className="tasks-table-title">
         <TaskLink task={task} />
+        {step && <StepBadge label={step.label} review={step.review} />}
         {blocked && <BlockedBadge>{blocked}</BlockedBadge>}
         {task.archivedAt && <span className="ui-text-muted"> · Archived</span>}
         {status.feedback}
