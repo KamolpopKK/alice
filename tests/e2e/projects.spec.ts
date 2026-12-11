@@ -104,6 +104,42 @@ test('owner builds and publishes a workflow template on the canvas and by keyboa
   expect(saved.graph.nodes.find((n) => n.title === 'Write spec')!.position.y).toBeGreaterThan(50)
 })
 
+test('new tasks follow the Default unless another workflow is chosen, and the Default can be switched', async ({ app, owner, page }) => {
+  const V1 = '/client/v1'
+  const project = (await owner.post<{ project: { id: string } }>(`${V1}/projects`, { name: 'Ledger' })).body.project
+  const hotfix = (await owner.post<{ template: { id: string; draftRevision: number } }>(`${V1}/projects/${project.id}/workflow-templates`, { name: 'Hotfix' })).body.template
+  await signIn(page, app)
+
+  // มี workflow ให้เลือกตัวเดียว: ไม่ต้องแสดงช่อง
+  await page.goto(`${app.url}/tasks/new?projectId=${project.id}`)
+  await expect(page.getByLabel('Title')).toBeVisible()
+  await expect(page.getByLabel('Workflow')).toHaveCount(0)
+
+  await owner.post(`${V1}/workflow-templates/${hotfix.id}/publish`, { draftRevision: hotfix.draftRevision })
+  await page.goto(`${app.url}/tasks/new?projectId=${project.id}`)
+  const workflow = page.getByLabel('Workflow')
+  await expect(workflow.locator('option:checked')).toHaveText('Basic (default)')
+  await page.getByLabel('Title').fill('Fix rounding')
+  await workflow.focus()
+  await workflow.selectOption({ label: 'Hotfix' })
+  await page.getByRole('button', { name: 'Create task' }).click()
+  await expect(page.getByRole('heading', { name: 'Fix rounding', level: 1 })).toBeVisible()
+  const created = (await owner.get<{ items: Array<{ title: string; workflow: { name: string } }> }>(`${V1}/tasks?projectId=${project.id}`)).body.items
+  expect(created.find((t) => t.title === 'Fix rounding')!.workflow.name).toBe('Hotfix')
+
+  // สลับ Default จากแท็บ Workflows ด้วยแป้นพิมพ์
+  await page.goto(`${app.url}/projects/${project.id}?tab=workflows`)
+  const list = page.getByRole('list', { name: 'Workflow templates' })
+  await expect(list.getByRole('listitem').filter({ hasText: 'Basic' })).toContainText('Default')
+  const make = page.getByRole('button', { name: 'Make Hotfix the default workflow' })
+  await make.focus()
+  await page.keyboard.press('Enter')
+  await expect(list.getByRole('listitem').filter({ hasText: 'Hotfix' })).toContainText('Default')
+  await expect(page.getByRole('button', { name: 'Make Basic the default workflow' })).toBeVisible()
+  await page.goto(`${app.url}/tasks/new?projectId=${project.id}`)
+  await expect(page.getByLabel('Workflow').locator('option:checked')).toHaveText('Hotfix (default)')
+})
+
 test('a task follows a published workflow and its run shows the current and locked steps', async ({ app, owner, page }) => {
   const V1 = '/client/v1'
   const project = (await owner.post<{ project: { id: string } }>(`${V1}/projects`, { name: 'Payments' })).body.project

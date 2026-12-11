@@ -86,7 +86,7 @@ function latestVersion(db: DB, templateId: string): VersionRow | undefined {
   return db.prepare(`${VERSION_SELECT} WHERE v.template_id = ? ORDER BY v.version DESC LIMIT 1`).get(templateId) as VersionRow | undefined
 }
 
-function toSummary(db: DB, r: TemplateRow): WorkflowTemplateSummary {
+function toSummary(db: DB, actor: Actor, r: TemplateRow): WorkflowTemplateSummary {
   const latest = latestVersion(db, r.id)
   const project = db.prepare('SELECT default_workflow_template_id FROM projects WHERE id = ?').get(r.project_id) as { default_workflow_template_id: string | null } | undefined
   const hasSteps = latest ? (JSON.parse(latest.graph) as WorkflowGraph).nodes.some((n) => n.kind === 'step') : false
@@ -100,6 +100,7 @@ function toSummary(db: DB, r: TemplateRow): WorkflowTemplateSummary {
     hasUnpublishedChanges: !latest || latest.draft_revision !== r.draft_revision,
     isDefault: project?.default_workflow_template_id === r.id,
     hasSteps,
+    canPublish: mayPublish(db, actor, r.id),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     updatedBy: actorRefFrom(r, 'updated_by'),
@@ -141,24 +142,23 @@ function toTemplate(db: DB, workspaceId: string, actor: Actor, r: TemplateRow): 
   const graph = JSON.parse(r.draft_graph) as WorkflowGraph
   const versions = (db.prepare(`${VERSION_SELECT} WHERE v.template_id = ? ORDER BY v.version DESC`).all(r.id) as VersionRow[]).map(toVersionSummary)
   return {
-    ...toSummary(db, r),
+    ...toSummary(db, actor, r),
     graph,
     issues: graphIssues(db, workspaceId, graph),
     publishers: publisherRefs(db, r.id),
-    canPublish: mayPublish(db, actor, r.id),
     versions,
   }
 }
 
-export function listWorkflowTemplates(ctx: AppContext, projectId: string): WorkflowTemplateSummary[] {
+export function listWorkflowTemplates(ctx: AppContext, actor: Actor, projectId: string): WorkflowTemplateSummary[] {
   requireProject(ctx.db, ctx.workspaceId, projectId, false)
   const rows = ctx.db.prepare(`${TEMPLATE_SELECT} WHERE t.workspace_id = ? AND t.project_id = ? ORDER BY t.name COLLATE NOCASE, t.id`).all(ctx.workspaceId, projectId) as TemplateRow[]
-  return rows.map((r) => toSummary(ctx.db, r))
+  return rows.map((r) => toSummary(ctx.db, actor, r))
 }
 
 /** Published workflows a new task in this project can follow, with the Default first and each one's steps in order. */
-export function listWorkflowChoices(ctx: AppContext, projectId: string): { items: WorkflowChoice[] } {
-  const items = listWorkflowTemplates(ctx, projectId)
+export function listWorkflowChoices(ctx: AppContext, actor: Actor, projectId: string): { items: WorkflowChoice[] } {
+  const items = listWorkflowTemplates(ctx, actor, projectId)
     .filter((t) => t.latestVersion)
     .map((t) => {
       const graph = JSON.parse(latestVersion(ctx.db, t.id)!.graph) as WorkflowGraph

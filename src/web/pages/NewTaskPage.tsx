@@ -1,13 +1,13 @@
 import { useState, type FormEvent } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { TaskPriority, TaskStatus } from '../../shared/contracts'
 import { client } from '../api'
 import { LabelsInput } from '../components/LabelsInput'
 import { MarkdownEditor } from '../components/Markdown'
 import { AssigneeSelect, PrioritySelect, ProjectSelect, StatusSelect } from '../components/TaskFields'
 import { ErrorMessage } from '../components/ui'
-import { Button, TextField } from '../ui'
+import { Button, SelectField, TextField } from '../ui'
 import { useActors } from '../hooks'
 import { useProjects } from './ProjectsPage'
 
@@ -25,9 +25,30 @@ export function NewTaskPage() {
   const [assigneeId, setAssigneeId] = useState<string | null>(null)
   const [dueAt, setDueAt] = useState('')
   const [labels, setLabels] = useState<string[]>([])
+  // workflow ของโปรเจกต์ที่เลือก (ไม่เลือก = Untitled): ตั้งต้นที่ Default และซ่อนเมื่อมีให้เลือกตัวเดียว
+  const effectiveProjectId = projectId ?? projects.data?.items.find((p) => p.systemKey === 'untitled')?.id ?? null
+  const templates = useQuery({
+    queryKey: ['workflow-templates', effectiveProjectId],
+    queryFn: () => client.workflowTemplates.list(effectiveProjectId!),
+    enabled: !!effectiveProjectId,
+  })
+  const published = (templates.data ?? []).filter((t) => t.latestVersion)
+  const [chosen, setChosen] = useState<{ projectId: string | null; templateId: string } | null>(null)
+  const workflowTemplateId = chosen && chosen.projectId === effectiveProjectId ? chosen.templateId : published.find((t) => t.isDefault)?.id
   const create = useMutation({
     mutationFn: () =>
-      client.tasks.create({ title, description, projectId, status, priority, assigneeId, dueAt: dueAt || null, labels, parentId: params.get('parentId') }),
+      client.tasks.create({
+        title,
+        description,
+        projectId,
+        status,
+        priority,
+        assigneeId,
+        dueAt: dueAt || null,
+        labels,
+        parentId: params.get('parentId'),
+        workflowTemplateId: published.length > 1 ? workflowTemplateId : undefined,
+      }),
     onSuccess: (res) => {
       void qc.invalidateQueries({ queryKey: ['tasks'] })
       navigate(`/tasks/${res.task.id}`)
@@ -53,6 +74,15 @@ export function NewTaskPage() {
           <AssigneeSelect value={assigneeId} actors={actors.data ?? []} onChange={setAssigneeId} />
           <TextField label="Due date" type="date" value={dueAt} onChange={(e) => setDueAt(e.target.value)} />
           <LabelsInput value={labels} onChange={setLabels} />
+          {published.length > 1 && (
+            <SelectField
+              label="Workflow"
+              hint="Steps this task goes through. It cannot change after the task is created."
+              value={workflowTemplateId ?? ''}
+              onChange={(e) => setChosen({ projectId: effectiveProjectId, templateId: e.target.value })}
+              options={published.map((t) => ({ value: t.id, label: t.isDefault ? `${t.name} (default)` : t.name }))}
+            />
+          )}
         </div>
         <ErrorMessage error={create.error} />
         <div className="resource-actions">
