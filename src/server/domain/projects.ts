@@ -7,6 +7,7 @@ import { newId, nowIso } from '../ids'
 import { mutate, type Mutation } from './activity'
 import type { Actor } from './actors'
 import { actorCols, actorRefFrom, diff } from './sql'
+import { insertBasicWorkflow } from './workflow-defaults'
 
 export const UNTITLED_SYSTEM_KEY = 'untitled'
 
@@ -23,6 +24,7 @@ interface ProjectRow {
   archived_at: string | null
   start_date: string | null
   target_date: string | null
+  default_workflow_template_id: string | null
   created_at: string
   updated_at: string
   [key: string]: unknown
@@ -39,6 +41,7 @@ export function toProject(row: ProjectRow): Project {
     archivedAt: row.archived_at,
     startDate: row.start_date,
     targetDate: row.target_date,
+    defaultWorkflowTemplateId: row.default_workflow_template_id ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     createdBy: actorRefFrom(row, 'created_by'),
@@ -105,6 +108,9 @@ export function createProject(ctx: AppContext, actor: Actor, input: z.infer<type
       )
       .run(id, m.workspaceId, input.name, input.description, JSON.stringify(input.labels), actor.id, actor.id, m.now, m.now)
     m.record({ verb: 'project.created', resource: { type: 'project', id }, data: { name: input.name, labels: input.labels } })
+    // ทุกโปรเจกต์มี Default workflow ตั้งแต่เกิด
+    const basic = insertBasicWorkflow(m.db, m.workspaceId, id, null, m.now)
+    m.record({ verb: 'workflow_template.created', resource: { type: 'workflow_template', id: basic.templateId }, data: { name: 'Basic', projectId: id, system: true, default: true } })
     return id
   })
   return { project: getProject(ctx, id), activityId }

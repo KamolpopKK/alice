@@ -7,6 +7,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startApp, type RunningApp } from '../helpers/app'
 import { HttpClient, agentClient, bootstrapOwner, createAgent, inviteHuman, type AgentHandle } from '../helpers/client'
 import { openClientEvents } from '../helpers/sse'
+import { tempDataDir } from '../helpers/app'
+import { migrate, openDatabase } from '../../src/server/db/database'
+import { MIGRATIONS } from '../../src/server/db/migrations'
+import { ensureWorkspace } from '../../src/server/domain/workspace'
 
 const V1 = '/client/v1'
 type Err = { error: { code: string; message: string; details?: { issues?: Workflow.WorkflowGraphIssue[]; draftRevision?: number } } }
@@ -211,4 +215,59 @@ describe('workflow templates', () => {
     expect((await owner.get<Err>(`${V1}/workflow-templates/wft_doesnotexist0000000`)).status).toBe(404)
     expect((await owner.post<Err>(`${V1}/projects/prj_doesnotexist0000000/workflow-templates`, { name: 'X' })).status).toBe(404)
   })
+
+  it('gives every project a published Basic Default and lets owners or publishers switch it', async () => {
+    const created = (await owner.post<ClientContract.ProjectResult>(`${V1}/projects`, { name: 'Defaults' })).body.project
+    expect(created.defaultWorkflowTemplateId).toMatch(/^wft_/)
+    const list = (await owner.get<{ items: Workflow.WorkflowTemplateSummary[] }>(`${V1}/projects/${created.id}/workflow-templates`)).body.items
+    expect(list).toHaveLength(1)
+    expect(list[0]).toMatchObject({ id: created.defaultWorkflowTemplateId, name: 'Basic', isDefault: true, hasSteps: false, hasUnpublishedChanges: false })
+    expect(list[0].latestVersion?.version).toBe(1)
+    const untitled = (await owner.get<{ items: Contract.Project[] }>(`${V1}/projects`)).body.items.find((p) => p.isSystem)!
+    expect(untitled.defaultWorkflowTemplateId).toMatch(/^wft_/)
+
+    // Start → End เผยแพร่ได้
+    const quick = (await noah.post<TemplateResult>(`${V1}/projects/${created.id}/workflow-templates`, { name: 'Quick' })).body.template
+    const base = { position: { x: 0, y: 0 }, assigneeId: null, skill: null, evidence: [], approverIds: [] }
+    const empty = { nodes: [{ ...base, id: 'start', kind: 'start' as const, title: 'Start' }, { ...base, id: 'end', kind: 'end' as const, title: 'End' }], edges: [{ from: 'start', to: 'end', kind: 'next' as const }] }
+    const saved = (await noah.put<TemplateResult>(`${V1}/workflow-templates/${quick.id}/draft`, { baseRevision: 1, graph: empty })).body.template
+    expect(saved.issues).toEqual([])
+    expect((await owner.post<PublishResult>(`${V1}/workflow-templates/${quick.id}/publish`, { draftRevision: saved.draftRevision })).status).toBe(201)
+
+    // ยังไม่ publish หรือคนละโปรเจกต์ → VALIDATION_ERROR, คนที่ publish ไม่ได้ → FORBIDDEN
+    const draftOnly = (await noah.post<TemplateResult>(`${V1}/projects/${created.id}/workflow-templates`, { name: 'Draft only' })).body.template
+    expect((await owner.put<Err>(`${V1}/projects/${created.id}/default-workflow`, { templateId: draftOnly.id })).body.error.code).toBe('VALIDATION_ERROR')
+    expect((await owner.put<Err>(`${V1}/projects/${projectId}/default-workflow`, { templateId: quick.id })).body.error.code).toBe('VALIDATION_ERROR')
+    expect((await noah.put<Err>(`${V1}/projects/${created.id}/default-workflow`, { templateId: quick.id })).body.error.code).toBe('FORBIDDEN')
+
+    await owner.put(`${V1}/workflow-templates/${quick.id}/publishers`, { actorIds: [miraId] })
+    const switched = await mira.put<ClientContract.ProjectResult>(`${V1}/projects/${created.id}/default-workflow`, { templateId: quick.id })
+    expect(switched.status).toBe(200)
+    expect(switched.body.project.defaultWorkflowTemplateId).toBe(quick.id)
+    const after = (await owner.get<{ items: Workflow.WorkflowTemplateSummary[] }>(`${V1}/projects/${created.id}/workflow-templates`)).body.items
+    expect(after.filter((t) => t.isDefault).map((t) => t.id)).toEqual([quick.id])
+    const activity = (await owner.get<{ items: Array<{ verb: string; data: Record<string, unknown> }> }>(`${V1}/activity?resourceType=project&resourceId=${created.id}`)).body.items
+    expect(activity.some((a) => a.verb === 'project.updated' && JSON.stringify(a.data).includes(quick.id))).toBe(true)
+  })
+})
+
+it('boot gives projects from before the upgrade a Basic Default exactly once', () => {
+  const file = path.join(tempDataDir('workflow-defaults-upgrade'), 'alice.db')
+  const db = openDatabase(file)
+  migrate(db, MIGRATIONS.slice(0, 36))
+  const now = new Date().toISOString()
+  db.prepare("INSERT INTO workspaces(id,name,created_at) VALUES('wsp_old_defaults','Old',?)").run(now)
+  db.prepare("INSERT INTO installation(key,value) VALUES('workspace_id','wsp_old_defaults')").run()
+  db.prepare("INSERT INTO projects(id,workspace_id,name,description,labels,created_at,updated_at) VALUES('prj_old_defaults','wsp_old_defaults','Old','','[]',?,?)").run(now, now)
+  migrate(db)
+  ensureWorkspace(db)
+  ensureWorkspace(db)
+  const rows = db.prepare('SELECT p.id, p.default_workflow_template_id AS d, (SELECT count(*) FROM workflow_templates t WHERE t.project_id = p.id) AS n FROM projects p').all() as Array<{ id: string; d: string | null; n: number }>
+  expect(rows.length).toBe(2)
+  for (const r of rows) {
+    expect(r.d).toMatch(/^wft_/)
+    expect(r.n).toBe(1)
+  }
+  expect((db.prepare('SELECT count(*) AS n FROM workflow_template_versions').get() as { n: number }).n).toBe(2)
+  db.close()
 })

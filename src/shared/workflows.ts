@@ -84,7 +84,6 @@ export const WORKFLOW_ISSUE_CODES = [
   'multiple_starts',
   'missing_end',
   'multiple_ends',
-  'no_steps',
   'into_start',
   'out_of_end',
   'branching',
@@ -120,7 +119,6 @@ export function workflowGraphIssues(graph: WorkflowGraph): WorkflowGraphIssue[] 
   for (const extra of starts.slice(1)) issues.push({ code: 'multiple_starts', message: 'Only one Start node is allowed', nodeId: extra.id })
   if (ends.length === 0) issues.push({ code: 'missing_end', message: 'Add an End node' })
   for (const extra of ends.slice(1)) issues.push({ code: 'multiple_ends', message: 'Only one End node is allowed', nodeId: extra.id })
-  if (!graph.nodes.some((n) => n.kind === 'step')) issues.push({ code: 'no_steps', message: 'Add at least one step between Start and End' })
 
   const next = new Map<string, string[]>()
   for (const e of graph.edges.filter((x) => x.kind === 'next')) {
@@ -170,6 +168,23 @@ export function workflowGraphIssues(graph: WorkflowGraph): WorkflowGraphIssue[] 
   return issues
 }
 
+/** The workflow every project starts with: Start → End, so its tasks behave like plain tasks. */
+export function basicWorkflowGraph(): WorkflowGraph {
+  const node = (id: string, kind: WorkflowNodeKind, title: string, x: number): WorkflowNode => ({
+    id,
+    kind,
+    title,
+    position: { x, y: 0 },
+    assigneeId: null,
+    skill: null,
+    evidence: [],
+    approverIds: [],
+  })
+  return { nodes: [node('start', 'start', 'Start', 0), node('end', 'end', 'End', 240)], edges: [{ from: 'start', to: 'end', kind: 'next' }] }
+}
+
+export const BASIC_WORKFLOW_NAME = 'Basic'
+
 /** A draft every new template starts from: Start → one step → End. */
 export function starterWorkflowGraph(): WorkflowGraph {
   const node = (id: string, kind: WorkflowNodeKind, title: string, x: number): WorkflowNode => ({
@@ -211,6 +226,9 @@ export const publishWorkflowTemplateInput = z.object({ draftRevision: z.number()
 
 export const setWorkflowPublishersInput = z.object({ actorIds: z.array(actorIdSchema).max(50) }).strict()
 
+/** Makes a published template the project's Default: tasks created later follow it unless they choose another. */
+export const setDefaultWorkflowInput = z.object({ templateId: actorIdSchema }).strict()
+
 export interface WorkflowVersionSummary {
   id: string
   version: number
@@ -235,6 +253,10 @@ export interface WorkflowTemplateSummary {
   latestVersion: WorkflowVersionSummary | null
   /** The draft differs from the latest published version (or nothing is published yet). */
   hasUnpublishedChanges: boolean
+  /** New tasks in the project follow this template unless they choose another. */
+  isDefault: boolean
+  /** The latest published version has at least one step (false when nothing is published). */
+  hasSteps: boolean
   createdAt: string
   updatedAt: string
   updatedBy: ActorRef | null

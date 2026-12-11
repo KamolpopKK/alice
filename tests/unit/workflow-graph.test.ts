@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { starterWorkflowGraph, workflowGraphIssues, workflowGraphSchema, type WorkflowEdge, type WorkflowGraph, type WorkflowNodeKind } from '../../src/shared/workflows'
+import { basicWorkflowGraph, starterWorkflowGraph, workflowGraphIssues, workflowGraphSchema, type WorkflowEdge, type WorkflowGraph, type WorkflowNodeKind } from '../../src/shared/workflows'
 
 const node = (id: string, kind: WorkflowNodeKind = 'step') => ({ id, kind, title: id, position: { x: 0, y: 0 }, assigneeId: null, skill: null, evidence: [], approverIds: [] })
 const next = (from: string, to: string): WorkflowEdge => ({ from, to, kind: 'next' })
@@ -21,13 +21,14 @@ describe('workflow graph rules', () => {
     expect(workflowGraphIssues(linear())).toEqual([])
   })
 
-  it('needs exactly one Start, one End and a step', () => {
-    expect(codes({ nodes: [], edges: [] })).toEqual(['missing_start', 'missing_end', 'no_steps'])
+  it('needs exactly one Start and one End; Start → End alone is publishable', () => {
+    expect(codes({ nodes: [], edges: [] })).toEqual(['missing_start', 'missing_end'])
     const g = linear()
     g.nodes.push(node('start2', 'start'), node('end2', 'end'))
     g.edges.push(next('start2', 'spec'))
     expect(codes(g)).toEqual(expect.arrayContaining(['multiple_starts', 'multiple_ends']))
-    expect(codes({ nodes: [node('start', 'start'), node('end', 'end')], edges: [next('start', 'end')] })).toEqual(['no_steps'])
+    expect(codes({ nodes: [node('start', 'start'), node('end', 'end')], edges: [next('start', 'end')] })).toEqual([])
+    expect(workflowGraphIssues(basicWorkflowGraph())).toEqual([])
   })
 
   it('rejects branches, dead ends and edges into Start or out of End', () => {

@@ -1,6 +1,7 @@
 import type { DB } from '../db/database'
 import { newId, nowIso } from '../ids'
 import { ensureSystemProject } from './projects'
+import { ensureWorkflowDefaults } from './workflow-defaults'
 
 export function getInstallationValue(db: DB, key: string): string | null {
   const row = db.prepare('SELECT value FROM installation WHERE key = ?').get(key) as { value: string } | undefined
@@ -25,6 +26,7 @@ export function ensureWorkspace(db: DB, preset?: { id: string; name: string }): 
       setInstallationValue(db, 'workspace_id', id)
     }
     ensureSystemProject(db, id)
+    ensureWorkflowDefaults(db, id)
     return id
   }).immediate()
 }

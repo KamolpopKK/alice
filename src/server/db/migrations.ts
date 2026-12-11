@@ -1023,6 +1023,19 @@ export const MIGRATIONS: Migration[] = [
           OR id IN (SELECT run_id FROM workflow_step_decisions WHERE head_sha IS NOT NULL OR spec_unchanged_reason IS NOT NULL);
     `,
   },
+  {
+    version: 37,
+    name: 'workflow_single_task',
+    sql: `
+      -- ทุกโปรเจกต์มี Default workflow และทุก task ผูก published version ตอนสร้าง (เปลี่ยนไม่ได้)
+      -- run เดินบน task เดียว: last_assignee_id จำคนที่ถือขั้นล่าสุดไว้ส่งงานคืน
+      -- ค่าเดิมถูกเติมตอน boot (ensureWorkflowDefaults) เพราะต้องสร้าง id ตามรูปแบบของ newId
+      ALTER TABLE projects ADD COLUMN default_workflow_template_id TEXT REFERENCES workflow_templates(id);
+      ALTER TABLE tasks ADD COLUMN workflow_version_id TEXT REFERENCES workflow_template_versions(id);
+      ALTER TABLE workflow_run_steps ADD COLUMN last_assignee_id TEXT REFERENCES actors(id);
+      CREATE INDEX tasks_workflow_version ON tasks(workflow_version_id);
+    `,
+  },
 ]
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version

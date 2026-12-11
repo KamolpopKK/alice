@@ -388,6 +388,9 @@ export class AliceClient {
     /** Safe to retry: publishing a revision that is already published returns that version. */
     publish: (id: string, draftRevision: number) =>
       this.call<{ version: WorkflowVersion; created: boolean }>('POST', `/workflow-templates/${enc(id)}/publish`, { body: { draftRevision } }),
+    /** Makes a published template the project's Default for tasks created from now on. */
+    setDefault: (projectId: string, templateId: string) =>
+      this.call<{ project: Project }>('PUT', `/projects/${enc(projectId)}/default-workflow`, { body: { templateId } }).then((r) => r.project),
     version: (id: string, version: number) => this.get<{ version: WorkflowVersion }>(`/workflow-templates/${enc(id)}/versions/${version}`).then((r) => r.version),
     /** Owner only. */
     setPublishers: (id: string, actorIds: string[]) =>

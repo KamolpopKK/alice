@@ -13,13 +13,15 @@ import {
   type createWorkflowTemplateInput,
   type saveWorkflowDraftInput,
   type setWorkflowPublishersInput,
+  type setDefaultWorkflowInput,
 } from '../../shared/workflows'
 import type { AppContext } from '../context'
 import type { DB } from '../db/database'
 import { newId } from '../ids'
 import { mutate } from './activity'
 import { findActorRow, requireOwner, type Actor } from './actors'
-import { findProjectRow } from './projects'
+import { findProjectRow, getProject } from './projects'
+import type { Project } from '../../shared/contracts'
 import { actorCols, actorRefFrom } from './sql'
 
 /*
@@ -84,6 +86,8 @@ function latestVersion(db: DB, templateId: string): VersionRow | undefined {
 
 function toSummary(db: DB, r: TemplateRow): WorkflowTemplateSummary {
   const latest = latestVersion(db, r.id)
+  const project = db.prepare('SELECT default_workflow_template_id FROM projects WHERE id = ?').get(r.project_id) as { default_workflow_template_id: string | null } | undefined
+  const hasSteps = latest ? (JSON.parse(latest.graph) as WorkflowGraph).nodes.some((n) => n.kind === 'step') : false
   return {
     id: r.id,
     projectId: r.project_id,
@@ -92,6 +96,8 @@ function toSummary(db: DB, r: TemplateRow): WorkflowTemplateSummary {
     draftRevision: r.draft_revision,
     latestVersion: latest ? toVersionSummary(latest) : null,
     hasUnpublishedChanges: !latest || latest.draft_revision !== r.draft_revision,
+    isDefault: project?.default_workflow_template_id === r.id,
+    hasSteps,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     updatedBy: actorRefFrom(r, 'updated_by'),
@@ -251,4 +257,31 @@ export function setWorkflowPublishers(ctx: AppContext, actor: Actor, id: string,
     m.record({ verb: 'workflow_template.publishers_changed', resource: { type: 'workflow_template', id }, data: { added, removed } })
   })
   return { template: getWorkflowTemplate(ctx, actor, id) }
+}
+
+/**
+ * Makes a published template the project's Default. Tasks created afterwards follow it unless they choose
+ * another; tasks that exist keep the version they were created with.
+ */
+export function setDefaultWorkflow(ctx: AppContext, actor: Actor, projectId: string, input: z.infer<typeof setDefaultWorkflowInput>): { project: Project } {
+  requirePerson(actor)
+  mutate(ctx, actor, (m) => {
+    requireProject(m.db, m.workspaceId, projectId, true)
+    const row = m.db.prepare('SELECT id, project_id, name FROM workflow_templates WHERE id = ? AND workspace_id = ?').get(input.templateId, m.workspaceId) as
+      | { id: string; project_id: string; name: string }
+      | undefined
+    if (!row || row.project_id !== projectId) throw new AliceError('VALIDATION_ERROR', 'Choose a workflow template of this project', { field: 'templateId' })
+    if (!latestVersion(m.db, row.id)) throw new AliceError('VALIDATION_ERROR', `Publish “${row.name}” before making it the Default`, { field: 'templateId' })
+    if (!mayPublish(m.db, actor, row.id)) throw new AliceError('FORBIDDEN', 'Only the workspace owner or a named publisher of this template can make it the Default')
+    const current = (m.db.prepare('SELECT default_workflow_template_id AS id FROM projects WHERE id = ?').get(projectId) as { id: string | null }).id
+    if (current === row.id) return
+    m.db.prepare('UPDATE projects SET default_workflow_template_id = ?, updated_by = ?, updated_at = ? WHERE id = ?').run(row.id, actor.id, m.now, projectId)
+    m.record({
+      verb: 'project.updated',
+      resource: { type: 'project', id: projectId },
+      data: { changes: { defaultWorkflowTemplateId: { from: current, to: row.id } }, workflowName: row.name },
+      alsoInvalidate: [{ type: 'workflow_template', id: row.id }, ...(current ? [{ type: 'workflow_template', id: current }] : [])],
+    })
+  })
+  return { project: getProject(ctx, projectId) }
 }
