@@ -87,7 +87,11 @@ export interface CompletionResult extends TaskMutationResult {
  * Completes a task. Agents must provide a non-empty summary, which becomes a comment referenced
  * by the completion event; status, completion time, comment and activity commit atomically.
  */
-export function completeTask(ctx: AppContext, actor: Actor, taskId: string, summary: string | undefined): CompletionResult {
+/**
+ * Completes a task with an optional summary comment. On a task whose workflow is running this finishes the
+ * current step (the task moves on) and `expectedNodeId` guards against finishing a step it already left.
+ */
+export function completeTask(ctx: AppContext, actor: Actor, taskId: string, summary: string | undefined, expectedNodeId?: string): CompletionResult {
   const text = summary?.trim() ?? ''
   if (actor.kind === 'agent' && !text) {
     throw new AliceError('VALIDATION_ERROR', 'Agents must include a completion summary describing what was delivered')
@@ -96,7 +100,7 @@ export function completeTask(ctx: AppContext, actor: Actor, taskId: string, summ
     const row = requireTaskRow(m.db, m.workspaceId, taskId)
     if (row.status === 'done') throw new AliceError('INVALID_STATE', `Task ${taskId} is already done`)
     const commentId = text ? insertComment(m, actor, taskId, text, 'completion_summary') : null
-    applyTaskPatch(m, actor, requireTaskRow(m.db, m.workspaceId, taskId), { status: 'done' }, 'task.completed', { commentId })
+    applyTaskPatch(m, actor, requireTaskRow(m.db, m.workspaceId, taskId), { status: 'done', expectedNodeId }, 'task.completed', { commentId })
     return commentId
   })
   return { task: getTask(ctx, taskId), comment: commentId ? getComment(ctx.db, commentId) : null, activityId }

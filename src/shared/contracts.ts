@@ -288,6 +288,8 @@ export const updateTaskInput = z
     dueAt: dueAtSchema.nullable().optional(),
     assigneeId: idSchema.nullable().optional(),
     labels: labelsSchema.optional(),
+    /** With status `done` on a task whose workflow is running: the step the caller means to finish. */
+    expectedNodeId: z.string().trim().min(1).max(40).optional(),
   })
   .strict()
 
@@ -603,7 +605,13 @@ export const listCommentsInput = z.object({
   cursor: cursorSchema,
   limit: limitSchema,
 })
-export const completeTaskInput = z.object({ summary: z.string().trim().max(20_000).optional() }).strict()
+export const completeTaskInput = z
+  .object({
+    summary: z.string().trim().max(20_000).optional(),
+    /** On a task whose workflow is running, completing finishes this step; another current step answers CONFLICT. */
+    expectedNodeId: z.string().trim().min(1).max(40).optional(),
+  })
+  .strict()
 
 export interface Comment {
   id: string

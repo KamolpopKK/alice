@@ -40,11 +40,11 @@ describe('workflow verify and delivery', () => {
   const step = (run: Workflow.WorkflowRun, nodeId: string) => run.steps.find((s) => s.nodeId === nodeId)!
   const decide = (runId: string, nodeId: string, body: Record<string, unknown>) => mira.post<Decided & Err>(`${V1}/workflow-runs/${runId}/steps/${nodeId}/decision`, body)
   const finish = async (runId: string, nodeId: string, who: 'owner' | 'dev') => {
-    const id = step(await getRun(runId), nodeId).task!.id
+    const id = (await getRun(runId)).task.id
     if (who === 'dev') {
       await devMcp.ok('update_task', { id, status: 'in_progress' })
-      await devMcp.ok('complete_task', { id, summary: `Done: ${nodeId}` })
-    } else await owner.patch(`${V1}/tasks/${id}`, { status: 'done' })
+      await devMcp.ok('complete_task', { id, summary: `Done: ${nodeId}`, expectedNodeId: nodeId })
+    } else await owner.patch(`${V1}/tasks/${id}`, { status: 'done', expectedNodeId: nodeId })
   }
 
   beforeAll(async () => {

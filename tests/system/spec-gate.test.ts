@@ -102,27 +102,29 @@ describe('spec gate', () => {
 
   let runId: string
 
-  it('hands a finished step on, and lets no channel finish a review or the run’s task directly', async () => {
+  const taskOf = async (id: string) => (await owner.get<{ task: Contract.Task }>(`${V1}/tasks/${id}`)).body.task
+
+  it('moves the same task to the next step, and lets no channel finish a review directly', async () => {
     const run = await startRun('Wallet checkout')
     runId = run.id
     expect((await owner.get<Contract.ServerInfo>(`${V1}/info`)).body.capabilities).toContain('spec-gate')
-    await writerMcp.ok('update_task', { id: step(run, 'spec').task!.id, status: 'in_progress' })
-    await writerMcp.ok('complete_task', { id: step(run, 'spec').task!.id, summary: 'Spec drafted in MR !4' })
+    expect(await taskOf(run.task.id)).toMatchObject({ assignee: { id: writer.id }, workflow: { step: { nodeId: 'spec', index: 1, total: 3, kind: 'work' } } })
+    await writerMcp.ok('update_task', { id: run.task.id, status: 'in_progress' })
+    const finished = await writerMcp.ok<{ task: Contract.Task }>('complete_task', { id: run.task.id, summary: 'Spec drafted in MR !4' })
+    // งานไม่ปิด แต่ task เดิมเข้าขั้นรีวิว ส่งให้คนอนุมัติ
+    expect(finished.task).toMatchObject({ status: 'ready', assignee: { id: miraId }, workflow: { step: { nodeId: 'review', kind: 'review', round: 1 } } })
 
     const after = await getRun(runId)
     expect(after.currentNodeId).toBe('review')
     expect(step(after, 'spec').status).toBe('done')
-    expect(step(after, 'review')).toMatchObject({ status: 'ready', round: 1, task: { status: 'ready' } })
+    expect(step(after, 'review')).toMatchObject({ status: 'ready', round: 1, task: null })
     expect(step(after, 'build')).toMatchObject({ status: 'locked', task: null })
+    expect((await owner.get<Contract.Page<Contract.Task>>(`${V1}/tasks?parentId=${run.task.id}`)).body.items).toEqual([])
 
-    const reviewTask = step(after, 'review').task!.id
-    const viaUi = await mira.patch<Err>(`${V1}/tasks/${reviewTask}`, { status: 'done' })
+    const viaUi = await mira.patch<Err>(`${V1}/tasks/${run.task.id}`, { status: 'done' })
     expect(viaUi.status).toBe(409)
     expect(viaUi.body.error.code).toBe('INVALID_STATE')
-    expect((await writerMcp.call('complete_task', { id: reviewTask, summary: 'Looks fine' })).error?.code).toBe('INVALID_STATE')
-    expect((await owner.patch<Err>(`${V1}/tasks/${reviewTask}`, { status: 'canceled' })).body.error.code).toBe('INVALID_STATE')
-    expect((await owner.patch<Err>(`${V1}/tasks/${run.task.id}`, { status: 'done' })).body.error.code).toBe('INVALID_STATE')
-    expect((await writerMcp.call('update_task', { id: run.task.id, status: 'canceled' })).error?.code).toBe('INVALID_STATE')
+    expect((await writerMcp.call('complete_task', { id: run.task.id, summary: 'Looks fine' })).error?.code).toBe('INVALID_STATE')
     expect((await getRun(runId)).currentNodeId).toBe('review')
   })
 
@@ -147,41 +149,46 @@ describe('spec gate', () => {
     expect(approved.status).toBe(201)
     expect(approved.body.decision).toMatchObject({ nodeId: 'review', round: 1, decision: 'approved', snapshotId: first.id, headSha: SPEC_HEAD, decidedBy: { id: miraId } })
     expect(step(approved.body.run, 'review').status).toBe('done')
-    expect(step(approved.body.run, 'build')).toMatchObject({ status: 'ready', task: { assignee: { id: dev.id } }, blockedReason: null })
+    expect(step(approved.body.run, 'build')).toMatchObject({ status: 'ready', blockedReason: null })
+    expect(approved.body.run.task).toMatchObject({ status: 'ready', assignee: { id: dev.id } })
 
     const again = await decide(mira, runId, { decision: 'approve', snapshotId: first.id })
     expect(again.status).toBe(200)
     expect(again.body).toMatchObject({ created: false, decision: { id: approved.body.decision.id } })
-    const children = (await owner.get<Contract.Page<Contract.Task>>(`${V1}/tasks?parentId=${approved.body.run.task.id}`)).body.items
-    expect(children.map((c) => c.title).sort()).toEqual(['Implement', 'Review the spec', 'Write the spec'])
+    expect((await owner.get<Contract.Page<Contract.Task>>(`${V1}/tasks?parentId=${approved.body.run.task.id}`)).body.items).toEqual([])
     expect((await decide(mira, runId, { decision: 'request_changes' })).body.error.code).toBe('INVALID_STATE')
   })
 
-  it('keeps the approval when only code changes, and reopens the review when the spec changes, keeping the dev’s work', async () => {
-    const buildTask = step(await getRun(runId), 'build').task!.id
-    await devMcp.ok('update_task', { id: buildTask, status: 'in_progress' })
+  it('keeps the approval when only code changes; a spec change sends the task back to review and then back to the dev', async () => {
+    const taskId = (await getRun(runId)).task.id
+    await devMcp.ok('claim_task', { id: taskId }).catch(() => undefined)
+    await devMcp.ok('update_task', { id: taskId, status: 'in_progress' })
 
     mr.headSha = CODE_PUSH
     expect((await link(runId)).body.created).toBe(true)
     let run = await getRun(runId)
     expect(step(run, 'review').status).toBe('done')
-    expect(step(run, 'build').blockedReason).toBeNull()
+    expect(run.currentNodeId).toBe('build')
 
     mr.headSha = SPEC_PUSH
     await link(runId)
     run = await getRun(runId)
+    expect(run.currentNodeId).toBe('review')
     expect(step(run, 'review')).toMatchObject({ status: 'ready', round: 2 })
-    expect(step(run, 'build')).toMatchObject({ status: 'ready', task: { id: buildTask, status: 'in_progress' } })
-    expect(step(run, 'build').blockedReason).toContain('Review the spec')
-    const blocked = await devMcp.call('complete_task', { id: buildTask, summary: 'Implemented' })
-    expect(blocked.error?.code).toBe('INVALID_STATE')
-    expect((await owner.get<{ task: Contract.Task }>(`${V1}/tasks/${buildTask}`)).body.task.status).toBe('in_progress')
+    expect(step(run, 'build').status).toBe('locked')
+    expect(run.task).toMatchObject({ status: 'ready', assignee: { id: miraId } })
+    expect((await devMcp.call('complete_task', { id: taskId, summary: 'Implemented' })).error?.code).toBe('INVALID_STATE')
     // การอนุมัติรอบแรกยังอยู่ในประวัติ
     expect(run.decisions.map((d) => [d.round, d.decision])).toEqual([[1, 'approved']])
 
     const latest = (await mira.get<{ items: Spec.SpecSnapshot[] }>(`${V1}/workflow-runs/${runId}/spec-snapshots`)).body.items[0]
-    expect((await decide(mira, runId, { decision: 'approve', snapshotId: latest.id })).status).toBe(201)
-    await devMcp.ok('complete_task', { id: buildTask, summary: 'Implemented against the approved spec' })
+    const reapproved = await decide(mira, runId, { decision: 'approve', snapshotId: latest.id })
+    expect(reapproved.status).toBe(201)
+    // Dev คนเดิมได้งานคืน
+    expect(reapproved.body.run.task).toMatchObject({ status: 'ready', assignee: { id: dev.id } })
+    expect(step(reapproved.body.run, 'build')).toMatchObject({ status: 'ready', round: 2 })
+    const done = await devMcp.ok<{ task: Contract.Task }>('complete_task', { id: taskId, summary: 'Implemented against the approved spec' })
+    expect(done.task).toMatchObject({ status: 'done', workflow: { runStatus: 'done', step: null } })
     run = await getRun(runId)
     expect(run).toMatchObject({ status: 'done', currentNodeId: null, task: { status: 'done' } })
     expect(run.decisions.map((d) => [d.round, d.decision, d.headSha])).toEqual([
@@ -190,32 +197,35 @@ describe('spec gate', () => {
     ])
   })
 
-  it('sends work back with request changes as a new round, and keeps earlier rounds closed', async () => {
+  it('sends the same task back with request changes as a new round, with the reason as a comment', async () => {
     const run = await startRun('Gift cards')
-    const firstSpecTask = step(run, 'spec').task!.id
-    await writerMcp.ok('update_task', { id: firstSpecTask, status: 'in_progress' })
-    await writerMcp.ok('complete_task', { id: firstSpecTask, summary: 'Draft spec' })
-    const res = await decide(mira, run.id, { decision: 'request_changes', note: 'Add refund rules' })
-    expect(res.status).toBe(201)
-    const back = res.body.run
-    expect(back.currentNodeId).toBe('spec')
-    expect(step(back, 'spec')).toMatchObject({ status: 'ready', round: 2 })
-    expect(step(back, 'spec').task!.id).not.toBe(firstSpecTask)
-    expect(step(back, 'review')).toMatchObject({ status: 'locked', task: null })
-    expect((await owner.patch<Err>(`${V1}/tasks/${firstSpecTask}`, { status: 'in_progress' })).body.error.code).toBe('INVALID_STATE')
+    const taskId = run.task.id
+    for (const round of [1, 2]) {
+      await writerMcp.ok('update_task', { id: taskId, status: 'in_progress' })
+      await writerMcp.ok('complete_task', { id: taskId, summary: `Draft spec ${round}` })
+      const res = await decide(mira, run.id, { decision: 'request_changes', note: `Add refund rules ${round}` })
+      expect(res.status).toBe(201)
+      const back = res.body.run
+      expect(back.currentNodeId).toBe('spec')
+      expect(step(back, 'spec')).toMatchObject({ status: 'ready', round: round + 1 })
+      expect(step(back, 'review')).toMatchObject({ status: 'locked' })
+      // คืนให้คนเดิม
+      expect(back.task).toMatchObject({ id: taskId, status: 'ready', assignee: { id: writer.id } })
+    }
+    const comments = (await owner.get<Contract.Page<Contract.Comment>>(`${V1}/tasks/${taskId}/comments`)).body.items.map((c) => c.body)
+    expect(comments).toEqual(expect.arrayContaining([expect.stringContaining('Add refund rules 1'), expect.stringContaining('Add refund rules 2')]))
+    expect((await owner.get<Contract.Page<Contract.Task>>(`${V1}/tasks?parentId=${taskId}`)).body.items).toEqual([])
 
-    await writerMcp.ok('update_task', { id: step(back, 'spec').task!.id, status: 'in_progress' })
-    await writerMcp.ok('complete_task', { id: step(back, 'spec').task!.id, summary: 'Refund rules added' })
-    expect(step(await getRun(run.id), 'review')).toMatchObject({ status: 'ready', round: 2 })
+    await writerMcp.ok('complete_task', { id: taskId, summary: 'Refund rules added' })
+    expect(step(await getRun(run.id), 'review')).toMatchObject({ status: 'ready', round: 3 })
     const activity = (await owner.get<Contract.Page<Contract.ActivityEvent>>(`${V1}/activity?resourceType=workflow_run`)).body.items.map((e) => e.verb)
     expect(activity).toEqual(expect.arrayContaining(['workflow_step.changes_requested', 'workflow_step.approved', 'workflow_run.spec_review_required', 'workflow_run.completed']))
   })
 
   it('keeps the gate closed when the owner disconnects the spec mid-run, until it is connected again', async () => {
     const run = await startRun('Loyalty points')
-    const specTask = step(run, 'spec').task!.id
-    await writerMcp.ok('update_task', { id: specTask, status: 'in_progress' })
-    await writerMcp.ok('complete_task', { id: specTask, summary: 'Draft spec' })
+    await writerMcp.ok('update_task', { id: run.task.id, status: 'in_progress' })
+    await writerMcp.ok('complete_task', { id: run.task.id, summary: 'Draft spec' })
     expect((await owner.delete(`${V1}/projects/${projectId}/spec-binding`)).status).toBe(200)
 
     const closed = await decide(mira, run.id, { decision: 'approve' })
@@ -228,5 +238,16 @@ describe('spec gate', () => {
     const approved = await decide(mira, run.id, { decision: 'approve', specUnchanged: { reason: 'Points follow the existing rules' } })
     expect(approved.status).toBe(201)
     expect(approved.body.decision).toMatchObject({ headSha: MAIN, specUnchangedReason: 'Points follow the existing rules' })
+  })
+
+  it('cancels the run with the task, refuses a stale step and lets a finished task reopen as plain work', async () => {
+    const run = await startRun('Vouchers')
+    expect((await owner.post<Err>(`${V1}/tasks/${run.task.id}/complete`, { expectedNodeId: 'review' })).body.error.code).toBe('CONFLICT')
+    expect((await getRun(run.id)).currentNodeId).toBe('spec')
+    expect((await owner.patch<ClientContract.TaskResult>(`${V1}/tasks/${run.task.id}`, { status: 'canceled' })).body.task).toMatchObject({ status: 'canceled', workflow: { runStatus: 'canceled', step: null } })
+    expect((await getRun(run.id)).status).toBe('canceled')
+    const reopened = (await owner.patch<ClientContract.TaskResult>(`${V1}/tasks/${run.task.id}`, { status: 'ready' })).body.task
+    expect(reopened).toMatchObject({ status: 'ready', workflow: { runStatus: 'canceled' } })
+    expect((await owner.patch<ClientContract.TaskResult>(`${V1}/tasks/${run.task.id}`, { status: 'done' })).body.task.status).toBe('done')
   })
 })
