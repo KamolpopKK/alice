@@ -251,7 +251,7 @@ describe('workflow templates', () => {
   })
 })
 
-it('boot gives projects from before the upgrade a Basic Default exactly once', () => {
+it('boot gives projects from before the upgrade a Basic Default exactly once and binds their tasks', () => {
   const file = path.join(tempDataDir('workflow-defaults-upgrade'), 'alice.db')
   const db = openDatabase(file)
   migrate(db, MIGRATIONS.slice(0, 36))
@@ -259,6 +259,10 @@ it('boot gives projects from before the upgrade a Basic Default exactly once', (
   db.prepare("INSERT INTO workspaces(id,name,created_at) VALUES('wsp_old_defaults','Old',?)").run(now)
   db.prepare("INSERT INTO installation(key,value) VALUES('workspace_id','wsp_old_defaults')").run()
   db.prepare("INSERT INTO projects(id,workspace_id,name,description,labels,created_at,updated_at) VALUES('prj_old_defaults','wsp_old_defaults','Old','','[]',?,?)").run(now, now)
+  db.prepare("INSERT INTO actors(id,workspace_id,kind,display_name,is_owner,created_at,updated_at) VALUES('usr_old_defaults','wsp_old_defaults','human','Owner',1,?,?)").run(now, now)
+  db.prepare(
+    "INSERT INTO tasks(id,workspace_id,project_id,title,description,status,priority,priority_rank,labels,created_by,updated_by,created_at,updated_at) VALUES('tsk_old_defaults','wsp_old_defaults','prj_old_defaults','Old task','','ready','none',0,'[]','usr_old_defaults','usr_old_defaults',?,?)",
+  ).run(now, now)
   migrate(db)
   ensureWorkspace(db)
   ensureWorkspace(db)
@@ -269,5 +273,8 @@ it('boot gives projects from before the upgrade a Basic Default exactly once', (
     expect(r.n).toBe(1)
   }
   expect((db.prepare('SELECT count(*) AS n FROM workflow_template_versions').get() as { n: number }).n).toBe(2)
+  // task เดิมผูกกับ Basic ของโปรเจกต์ตัวเอง
+  const bound = db.prepare("SELECT v.version, t.name FROM tasks k JOIN workflow_template_versions v ON v.id = k.workflow_version_id JOIN workflow_templates t ON t.id = v.template_id WHERE k.id = 'tsk_old_defaults'").get()
+  expect(bound).toEqual({ version: 1, name: 'Basic' })
   db.close()
 })

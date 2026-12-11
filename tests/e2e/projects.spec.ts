@@ -126,13 +126,11 @@ test('a task follows a published workflow and its run shows the current and lock
     },
   })
   await owner.post(`${V1}/workflow-templates/${template.id}/publish`, { draftRevision: 2 })
-  const task = (await owner.post<{ task: { id: string } }>(`${V1}/tasks`, { title: 'Refunds', projectId: project.id, status: 'ready' })).body.task
+  const task = (await owner.post<{ task: { id: string } }>(`${V1}/tasks`, { title: 'Refunds', projectId: project.id, status: 'ready', workflowTemplateId: template.id })).body.task
 
   await signIn(page, app)
   await page.goto(`${app.url}/tasks/${task.id}`)
   const section = page.getByRole('region', { name: 'Workflow' })
-  await section.getByLabel('Follow a workflow').selectOption(template.id)
-  await section.getByRole('button', { name: 'Start workflow' }).click()
   await expect(section.getByText('Follows')).toBeVisible()
   await expect(section.getByRole('listitem')).toHaveText([/Write the spec\s*Ready/, /Implement\s*Locked/])
 

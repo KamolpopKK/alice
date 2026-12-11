@@ -88,8 +88,8 @@ describe('spec merge requests', () => {
       },
     })
     await owner.post(`${V1}/workflow-templates/${template.id}/publish`, { draftRevision: template.draftRevision + 1 })
-    const task = (await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: 'Wallet checkout', projectId, status: 'ready' })).body.task
-    runId = (await owner.post<{ run: Workflow.WorkflowRun }>(`${V1}/workflow-templates/${template.id}/runs`, { taskId: task.id })).body.run.id
+    const task = (await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: 'Wallet checkout', projectId, status: 'ready', workflowTemplateId: template.id })).body.task
+    runId = task.workflow!.runId!
   })
   afterAll(async () => {
     await mcp?.close()

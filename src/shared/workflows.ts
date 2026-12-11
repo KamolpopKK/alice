@@ -287,8 +287,6 @@ export type WorkflowRunStatus = (typeof WORKFLOW_RUN_STATUSES)[number]
 export const WORKFLOW_STEP_STATUSES = ['locked', 'ready', 'in_progress', 'waiting_for_review', 'done'] as const
 export type WorkflowStepStatus = (typeof WORKFLOW_STEP_STATUSES)[number]
 
-/** Starts a run for an existing task. Without `version`, the latest published version is used. */
-export const startWorkflowRunInput = z.object({ taskId: z.string().trim().min(1).max(64), version: z.number().int().min(1).optional() }).strict()
 
 export const WORKFLOW_DECISIONS = ['approved', 'changes_requested'] as const
 export type WorkflowDecisionKind = (typeof WORKFLOW_DECISIONS)[number]

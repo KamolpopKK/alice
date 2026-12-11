@@ -7,7 +7,7 @@ import * as z from 'zod'
 import type { AuthenticationResponseJSON, PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON, RegistrationResponseJSON } from '@simplewebauthn/browser'
 import type { SavedView, createSavedViewInput } from '../shared/saved-views'
 import type { SpecBindingView, SpecBranchStatus, SpecDiff, SpecFileContent, SpecSnapshot, SpecSnapshotCheck, SpecTree, setSpecBindingInput } from '../shared/product-spec'
-import type { WorkflowStepDecision, decideWorkflowStepInput, markLiveInput, markMergedInput, TaskWorkflow, WorkflowRun, WorkflowTemplate, WorkflowTemplateSummary, WorkflowVersion, createWorkflowTemplateInput, saveWorkflowDraftInput, startWorkflowRunInput } from '../shared/workflows'
+import type { WorkflowStepDecision, decideWorkflowStepInput, markLiveInput, markMergedInput, TaskWorkflow, WorkflowRun, WorkflowTemplate, WorkflowTemplateSummary, WorkflowVersion, createWorkflowTemplateInput, saveWorkflowDraftInput } from '../shared/workflows'
 import type {
   ActivityEvent,
   AccessRequest,
@@ -400,9 +400,6 @@ export class AliceClient {
   /** Workflow runs (capability `workflow-runs`): work following one pinned published version. */
   readonly workflowRuns = {
     list: (templateId: string) => this.get<{ items: WorkflowRun[] }>(`/workflow-templates/${enc(templateId)}/runs`).then((r) => r.items),
-    /** Safe to retry: starting the same task on the same version returns its run (`created: false`). */
-    start: (templateId: string, input: In<typeof startWorkflowRunInput>) =>
-      this.call<{ run: WorkflowRun; created: boolean }>('POST', `/workflow-templates/${enc(templateId)}/runs`, { body: input }),
     get: (id: string) => this.get<{ run: WorkflowRun }>(`/workflow-runs/${enc(id)}`).then((r) => r.run),
     forTask: (taskId: string) => this.get<{ workflow: TaskWorkflow | null }>(`/tasks/${enc(taskId)}/workflow`).then((r) => r.workflow),
     /** An approver approves or requests changes on a review step. Safe to retry within the same round. */

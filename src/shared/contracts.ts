@@ -273,6 +273,8 @@ export const createTaskInput = z
     assigneeId: idSchema.nullish(),
     labels: labelsSchema.default([]),
     parentId: idSchema.nullish(),
+    /** The workflow the task follows; the project's Default when omitted. Fixed once the task exists. */
+    workflowTemplateId: idSchema.nullish(),
   })
   .strict()
 
@@ -346,6 +348,33 @@ export interface Task {
   childCount: number
   /** Number of blockers that are not done or canceled. */
   openBlockerCount: number
+  /** The workflow the task follows (null only for data the server has not upgraded yet). */
+  workflow: TaskWorkflowInfo | null
+}
+
+/** The current step of a task whose workflow is running. */
+export interface TaskWorkflowStep {
+  nodeId: string
+  title: string
+  /** 1-based position on the workflow's main path. */
+  index: number
+  total: number
+  /** `review` steps finish only through an approver's decision. */
+  kind: 'work' | 'review'
+  round: number
+  skill: string | null
+  evidence: string[]
+}
+
+export interface TaskWorkflowInfo {
+  templateId: string
+  name: string
+  version: number
+  /** The run that moves the task through its steps; null for workflows without steps. */
+  runId: string | null
+  runStatus: 'active' | 'done' | 'canceled' | null
+  /** Set while the run is active. */
+  step: TaskWorkflowStep | null
 }
 
 // ---------- Search ----------

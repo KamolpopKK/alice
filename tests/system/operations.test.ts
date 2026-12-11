@@ -230,8 +230,8 @@ describe('maintenance purge', () => {
     const template = (await owner.post<{ template: { id: string } }>(`/client/v1/projects/${workflowProject.id}/workflow-templates`, { name: 'Feature' })).body.template
     await owner.post(`/client/v1/workflow-templates/${template.id}/publish`, { draftRevision: 1 })
     // task ที่อยู่ใน run (ทั้งงานและ task ของขั้น) ไม่ถูก purge แม้ archive แล้ว
-    const feature = (await owner.post<ClientContract.TaskResult>('/api/tasks', { title: 'Run feature', projectId: workflowProject.id, status: 'ready' })).body.task
-    const run = (await owner.post<{ run: { steps: Array<{ task: { id: string } | null }> } }>(`/client/v1/workflow-templates/${template.id}/runs`, { taskId: feature.id })).body.run
+    const feature = (await owner.post<ClientContract.TaskResult>('/api/tasks', { title: 'Run feature', projectId: workflowProject.id, status: 'ready', workflowTemplateId: template.id })).body.task
+    const run = (await owner.get<{ run: { steps: Array<{ task: { id: string } | null }> } }>(`/client/v1/workflow-runs/${feature.workflow!.runId}`)).body.run
     const stepTaskId = run.steps[0].task!.id
     await owner.post(`/api/tasks/${stepTaskId}/archive`)
     await owner.post(`/api/tasks/${feature.id}/archive`)

@@ -1,5 +1,4 @@
-import type * as z from 'zod'
-import type { ActorRef } from '../../shared/contracts'
+import type { ActorRef, Task, TaskWorkflowStep } from '../../shared/contracts'
 import { AliceError } from '../../shared/errors'
 import type {
   TaskWorkflow,
@@ -10,15 +9,14 @@ import type {
   WorkflowRunStep,
   WorkflowRunTaskRef,
   WorkflowStepStatus,
-  startWorkflowRunInput,
 } from '../../shared/workflows'
 import type { AppContext } from '../context'
 import type { DB } from '../db/database'
 import { newId } from '../ids'
-import { mutate, type Mutation } from './activity'
+import type { Mutation } from './activity'
 import { findActorRow, type Actor } from './actors'
 import { actorCols, actorRefFrom } from './sql'
-import { insertTask, requireTaskRow } from './tasks'
+import { insertTask, requireTaskRow, type TaskRow } from './tasks'
 import { blockedReason, listDecisions } from './workflow-gate'
 
 /*
@@ -168,6 +166,7 @@ export function openStep(m: Mutation, actor: Actor, run: { id: string; projectId
   const assignee = node.assigneeId ? findActorRow(m.db, node.assigneeId) : undefined
   const assigneeId = assignee && assignee.workspace_id === m.workspaceId && !assignee.deactivated_at ? assignee.id : null
   const evidence = node.evidence.length ? `\n\nEvidence to attach before finishing:\n${node.evidence.map((e) => `- ${e}`).join('\n')}` : ''
+  const versionId = (m.db.prepare('SELECT version_id FROM workflow_runs WHERE id = ?').get(run.id) as { version_id: string }).version_id
   const taskId = insertTask(
     m,
     actor,
@@ -182,6 +181,7 @@ export function openStep(m: Mutation, actor: Actor, run: { id: string; projectId
       parentId: run.featureTaskId,
     },
     { source: 'workflow', runId: run.id, nodeId: node.id },
+    { workflowVersionId: versionId },
   )
   m.db
     .prepare(
@@ -192,55 +192,100 @@ export function openStep(m: Mutation, actor: Actor, run: { id: string; projectId
   return taskId
 }
 
+export interface TaskWorkflowBinding {
+  templateId: string
+  templateName: string
+  versionId: string
+  version: number
+  versionName: string
+  graph: WorkflowGraph
+}
+
+function loadBinding(db: DB, versionId: string): TaskWorkflowBinding {
+  const v = db
+    .prepare('SELECT v.id, v.version, v.name, v.graph, v.template_id, t.name AS template_name FROM workflow_template_versions v JOIN workflow_templates t ON t.id = v.template_id WHERE v.id = ?')
+    .get(versionId) as { id: string; version: number; name: string; graph: string; template_id: string; template_name: string }
+  return { templateId: v.template_id, templateName: v.template_name, versionId: v.id, version: v.version, versionName: v.name, graph: JSON.parse(v.graph) as WorkflowGraph }
+}
+
 /**
- * Starts a run for a task on a published version (the latest unless `version` is given). Starting the
- * same task on the same version again returns the run it already has (`created: false`).
+ * Binds a new task to the latest published version of the chosen template (or the project's Default),
+ * or to `versionId` when given. The binding never changes afterwards. Null only when the project has no
+ * Default yet (data the server has not upgraded).
  */
-export function startWorkflowRun(ctx: AppContext, actor: Actor, templateId: string, input: z.infer<typeof startWorkflowRunInput>): { run: WorkflowRun; created: boolean } {
-  if (actor.kind !== 'human') throw new AliceError('FORBIDDEN', 'Only people start workflow runs')
-  const { value } = mutate(ctx, actor, (m) => {
-    const template = m.db.prepare('SELECT id, project_id, name FROM workflow_templates WHERE id = ? AND workspace_id = ?').get(templateId, m.workspaceId) as
+export function bindTaskWorkflow(db: DB, workspaceId: string, taskId: string, projectId: string, templateId: string | null, versionId?: string): TaskWorkflowBinding | null {
+  let chosen = versionId ?? null
+  if (!chosen) {
+    const id = templateId ?? (db.prepare('SELECT default_workflow_template_id AS id FROM projects WHERE id = ?').get(projectId) as { id: string | null } | undefined)?.id ?? null
+    if (!id) return null
+    const template = db.prepare('SELECT id, project_id, name FROM workflow_templates WHERE id = ? AND workspace_id = ?').get(id, workspaceId) as
       | { id: string; project_id: string; name: string }
       | undefined
-    if (!template) throw new AliceError('NOT_FOUND', `Workflow template ${templateId} not found`)
-    const version = (
-      input.version === undefined
-        ? m.db.prepare('SELECT id, version, name, graph FROM workflow_template_versions WHERE template_id = ? ORDER BY version DESC LIMIT 1').get(templateId)
-        : m.db.prepare('SELECT id, version, name, graph FROM workflow_template_versions WHERE template_id = ? AND version = ?').get(templateId, input.version)
-    ) as { id: string; version: number; name: string; graph: string } | undefined
-    if (!version) throw new AliceError(input.version === undefined ? 'INVALID_STATE' : 'NOT_FOUND', input.version === undefined ? 'Publish the template before starting work on it' : `Version ${input.version} not found`)
+    if (!template || template.project_id !== projectId) throw new AliceError('VALIDATION_ERROR', 'Choose a workflow of the task’s project', { field: 'workflowTemplateId' })
+    const latest = db.prepare('SELECT id FROM workflow_template_versions WHERE template_id = ? ORDER BY version DESC LIMIT 1').get(id) as { id: string } | undefined
+    if (!latest) throw new AliceError('VALIDATION_ERROR', `Publish “${template.name}” before creating tasks that follow it`, { field: 'workflowTemplateId' })
+    chosen = latest.id
+  }
+  db.prepare('UPDATE tasks SET workflow_version_id = ? WHERE id = ?').run(chosen, taskId)
+  return loadBinding(db, chosen)
+}
 
-    const task = requireTaskRow(m.db, m.workspaceId, input.taskId)
-    const existing = m.db.prepare('SELECT id, version_id FROM workflow_runs WHERE task_id = ?').get(task.id) as { id: string; version_id: string } | undefined
-    if (existing) {
-      if (existing.version_id === version.id) return { runId: existing.id, created: false }
-      throw new AliceError('INVALID_STATE', 'This task already follows a workflow')
-    }
-    if (m.db.prepare('SELECT 1 FROM workflow_run_steps WHERE task_id = ?').get(task.id)) throw new AliceError('INVALID_STATE', 'This task is a step of another workflow run')
-    if (task.archived_at) throw new AliceError('INVALID_STATE', 'Restore the task before starting a workflow')
-    if (task.status === 'done' || task.status === 'canceled') throw new AliceError('INVALID_STATE', 'Reopen the task before starting a workflow')
-    if (task.project_id !== template.project_id) throw new AliceError('VALIDATION_ERROR', 'The task must be in the same project as the workflow template')
+export function hasActiveRun(db: DB, taskId: string): boolean {
+  return db.prepare(`SELECT 1 FROM workflow_runs WHERE task_id = ? AND status = 'active'`).get(taskId) !== undefined
+}
 
-    const graph = JSON.parse(version.graph) as WorkflowGraph
-    const steps = mainPathSteps(graph)
-    const runId = newId('wfr')
-    m.db
-      .prepare(
-        `INSERT INTO workflow_runs (id, workspace_id, project_id, template_id, version_id, task_id, status, current_node_id, spec_gated, created_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'active', ?, EXISTS (SELECT 1 FROM project_spec_bindings WHERE project_id = ?), ?, ?, ?)`,
-      )
-      .run(runId, m.workspaceId, template.project_id, templateId, version.id, task.id, steps[0]?.id ?? null, template.project_id, actor.id, m.now, m.now)
-    const insertLocked = m.db.prepare(`INSERT INTO workflow_run_steps (run_id, node_id, status, round, task_id, updated_at) VALUES (?, ?, 'locked', 0, NULL, ?)`)
-    for (const step of steps.slice(1)) insertLocked.run(runId, step.id, m.now)
-    m.record({
-      verb: 'workflow.started',
-      resource: { type: 'task', id: task.id },
-      data: { runId, templateId, templateName: template.name, version: version.version, title: task.title },
-      alsoInvalidate: [{ type: 'workflow_run', id: runId }],
-    })
-    if (steps[0])
-      openStep(m, actor, { id: runId, projectId: template.project_id, featureTaskId: task.id, featureTitle: task.title, versionLabel: `workflow “${version.name}” version ${version.version}` }, steps[0])
-    return { runId, created: true }
+/** Starts the run of a newly created task when its bound version has steps; does nothing otherwise. */
+export function startBoundRun(m: Mutation, actor: Actor, taskId: string, binding: TaskWorkflowBinding): string | null {
+  const steps = mainPathSteps(binding.graph)
+  if (steps.length === 0) return null
+  const task = requireTaskRow(m.db, m.workspaceId, taskId)
+  const runId = newId('wfr')
+  m.db
+    .prepare(
+      `INSERT INTO workflow_runs (id, workspace_id, project_id, template_id, version_id, task_id, status, current_node_id, created_by, created_at, updated_at, spec_gated)
+       VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, EXISTS (SELECT 1 FROM project_spec_bindings WHERE project_id = ?))`,
+    )
+    .run(runId, m.workspaceId, task.project_id, binding.templateId, binding.versionId, task.id, steps[0].id, actor.id, m.now, m.now, task.project_id)
+  const insertLocked = m.db.prepare(`INSERT INTO workflow_run_steps (run_id, node_id, status, round, task_id, updated_at) VALUES (?, ?, 'locked', 0, NULL, ?)`)
+  for (const step of steps.slice(1)) insertLocked.run(runId, step.id, m.now)
+  m.record({
+    verb: 'workflow.started',
+    resource: { type: 'task', id: task.id },
+    data: { runId, templateId: binding.templateId, templateName: binding.templateName, version: binding.version, title: task.title },
+    alsoInvalidate: [{ type: 'workflow_run', id: runId }],
   })
-  return { run: getWorkflowRun(ctx, value.runId), created: value.created }
+  openStep(m, actor, { id: runId, projectId: task.project_id, featureTaskId: task.id, featureTitle: task.title, versionLabel: `workflow “${binding.versionName}” version ${binding.version}` }, steps[0])
+  return runId
+}
+
+// ---- Task.workflow: versions never change, so their parsed graphs are cached by id ----
+const graphs = new Map<string, { binding: TaskWorkflowBinding; steps: WorkflowNode[] }>()
+function cachedBinding(db: DB, versionId: string): { binding: TaskWorkflowBinding; steps: WorkflowNode[] } {
+  let hit = graphs.get(versionId)
+  if (!hit) {
+    const binding = loadBinding(db, versionId)
+    hit = { binding, steps: mainPathSteps(binding.graph) }
+    if (graphs.size > 500) graphs.clear()
+    graphs.set(versionId, hit)
+  }
+  return hit
+}
+
+/** Fills `Task.workflow`: the bound version and, while the run is active, its current step. */
+export function decorateTaskWorkflow(db: DB, row: TaskRow, task: Task): void {
+  const versionId = row.workflow_version_id as string | null
+  if (!versionId) return
+  const { binding, steps } = cachedBinding(db, versionId)
+  const name = (db.prepare('SELECT name FROM workflow_templates WHERE id = ?').get(binding.templateId) as { name: string } | undefined)?.name ?? binding.templateName
+  const run = db.prepare('SELECT id, status, current_node_id FROM workflow_runs WHERE task_id = ?').get(row.id) as { id: string; status: WorkflowRunStatus; current_node_id: string | null } | undefined
+  let step: TaskWorkflowStep | null = null
+  if (run?.status === 'active' && run.current_node_id) {
+    const index = steps.findIndex((n) => n.id === run.current_node_id)
+    if (index >= 0) {
+      const node = steps[index]
+      const round = (db.prepare('SELECT round FROM workflow_run_steps WHERE run_id = ? AND node_id = ?').get(run.id, node.id) as { round: number } | undefined)?.round ?? 0
+      step = { nodeId: node.id, title: node.title, index: index + 1, total: steps.length, kind: node.approverIds.length > 0 ? 'review' : 'work', round, skill: node.skill, evidence: node.evidence }
+    }
+  }
+  task.workflow = { templateId: binding.templateId, name, version: binding.version, runId: run?.id ?? null, runStatus: run?.status ?? null, step }
 }
