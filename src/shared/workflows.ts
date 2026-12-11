@@ -381,6 +381,16 @@ export interface WorkflowRun {
 }
 
 /** How a task takes part in a run: the work the run is for, or the task of one step. */
+/** A published workflow a new task can follow (MCP `list_workflows`). */
+export interface WorkflowChoice {
+  id: string
+  name: string
+  description: string
+  isDefault: boolean
+  version: number
+  steps: Array<{ nodeId: string; title: string; kind: 'work' | 'review'; skill: string | null }>
+}
+
 export interface TaskWorkflow {
   run: WorkflowRun
 }

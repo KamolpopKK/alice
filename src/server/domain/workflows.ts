@@ -4,6 +4,7 @@ import { AliceError } from '../../shared/errors'
 import {
   starterWorkflowGraph,
   workflowGraphIssues,
+  type WorkflowChoice,
   type WorkflowGraph,
   type WorkflowGraphIssue,
   type WorkflowTemplate,
@@ -17,6 +18,7 @@ import {
 } from '../../shared/workflows'
 import type { AppContext } from '../context'
 import type { DB } from '../db/database'
+import { mainPathSteps } from './workflow-runs'
 import { newId } from '../ids'
 import { mutate } from './activity'
 import { findActorRow, requireOwner, type Actor } from './actors'
@@ -152,6 +154,25 @@ export function listWorkflowTemplates(ctx: AppContext, projectId: string): Workf
   requireProject(ctx.db, ctx.workspaceId, projectId, false)
   const rows = ctx.db.prepare(`${TEMPLATE_SELECT} WHERE t.workspace_id = ? AND t.project_id = ? ORDER BY t.name COLLATE NOCASE, t.id`).all(ctx.workspaceId, projectId) as TemplateRow[]
   return rows.map((r) => toSummary(ctx.db, r))
+}
+
+/** Published workflows a new task in this project can follow, with the Default first and each one's steps in order. */
+export function listWorkflowChoices(ctx: AppContext, projectId: string): { items: WorkflowChoice[] } {
+  const items = listWorkflowTemplates(ctx, projectId)
+    .filter((t) => t.latestVersion)
+    .map((t) => {
+      const graph = JSON.parse(latestVersion(ctx.db, t.id)!.graph) as WorkflowGraph
+      return {
+        id: t.id,
+        name: t.name,
+        description: t.description,
+        isDefault: t.isDefault,
+        version: t.latestVersion!.version,
+        steps: mainPathSteps(graph).map((n) => ({ nodeId: n.id, title: n.title, kind: n.approverIds.length > 0 ? ('review' as const) : ('work' as const), skill: n.skill })),
+      }
+    })
+  items.sort((a, b) => Number(b.isDefault) - Number(a.isDefault))
+  return { items }
 }
 
 export function getWorkflowTemplate(ctx: AppContext, actor: Actor, id: string): WorkflowTemplate {
