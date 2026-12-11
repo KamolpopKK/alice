@@ -32,7 +32,7 @@ export function insertBasicWorkflow(db: DB, workspaceId: string, projectId: stri
 
 /**
  * Brings older data up to the single-task workflow model. Idempotent; runs at every boot inside the
- * workspace transaction. Projects without a Default get Basic.
+ * workspace transaction. Projects without a Default get Basic, and tasks without a workflow are bound.
  */
 export function ensureWorkflowDefaults(db: DB, workspaceId: string): void {
   // ฐานข้อมูลที่ยังไม่ถึง migration 37 (เช่นระหว่างทดสอบการอัปเกรด) ยังไม่มีคอลัมน์ให้เติม
@@ -47,4 +47,20 @@ export function ensureWorkflowDefaults(db: DB, workspaceId: string): void {
        VALUES (?, ?, NULL, 'workflow_template.created', 'workflow_template', ?, ?, ?)`,
     ).run(newId('act'), workspaceId, templateId, JSON.stringify({ name: BASIC_WORKFLOW_NAME, projectId: p.id, system: true, default: true }), now)
   }
+
+  // task ที่ยังไม่ผูก workflow: งานของ run ใช้ version ของ run, งานขั้นของ run แบบเก่าใช้ version เดียวกัน, ที่เหลือใช้ Default ของโปรเจกต์
+  db.prepare(
+    `UPDATE tasks SET workflow_version_id = (SELECT r.version_id FROM workflow_runs r WHERE r.task_id = tasks.id)
+     WHERE workspace_id = ? AND workflow_version_id IS NULL AND id IN (SELECT task_id FROM workflow_runs)`,
+  ).run(workspaceId)
+  db.prepare(
+    `UPDATE tasks SET workflow_version_id = (SELECT r.version_id FROM workflow_run_steps s JOIN workflow_runs r ON r.id = s.run_id WHERE s.task_id = tasks.id)
+     WHERE workspace_id = ? AND workflow_version_id IS NULL AND id IN (SELECT task_id FROM workflow_run_steps WHERE task_id IS NOT NULL)`,
+  ).run(workspaceId)
+  db.prepare(
+    `UPDATE tasks SET workflow_version_id = (
+       SELECT v.id FROM projects p JOIN workflow_template_versions v ON v.template_id = p.default_workflow_template_id
+       WHERE p.id = tasks.project_id ORDER BY v.version DESC LIMIT 1)
+     WHERE workspace_id = ? AND workflow_version_id IS NULL`,
+  ).run(workspaceId)
 }

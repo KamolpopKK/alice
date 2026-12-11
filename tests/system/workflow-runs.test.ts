@@ -3,12 +3,11 @@ import type * as ClientContract from '../../src/client/client'
 import type * as Workflow from '../../src/shared/workflows'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startApp, type RunningApp } from '../helpers/app'
-import { HttpClient, agentClient, bootstrapOwner, createAgent, inviteHuman, type AgentHandle } from '../helpers/client'
+import { HttpClient, bootstrapOwner, createAgent, inviteHuman, type AgentHandle } from '../helpers/client'
 import { connectMcp, type McpHandle } from '../helpers/mcp'
 
 const V1 = '/client/v1'
 type Err = { error: { code: string; message: string } }
-type RunResult = { run: Workflow.WorkflowRun; created: boolean }
 
 /** Workflow runs: a run pins the published version it started on, and opens only its first step. */
 describe('workflow runs', () => {
@@ -64,20 +63,32 @@ describe('workflow runs', () => {
     await app?.stop()
   })
 
-  it('needs a published version, and advertises the capability', async () => {
+  it('binds new tasks to the project Default and refuses templates that cannot be followed', async () => {
     expect((await owner.get<Contract.ServerInfo>(`${V1}/info`)).body.capabilities).toContain('workflow-runs')
-    const feature = await newTask('Too early')
-    const res = await owner.post<Err>(`${V1}/workflow-templates/${templateId}/runs`, { taskId: feature.id })
-    expect(res.status).toBe(409)
-    expect(res.body.error.code).toBe('INVALID_STATE')
+    const plain = await newTask('Plain by default')
+    expect(plain.workflow).toMatchObject({ name: 'Basic', version: 1, runId: null, runStatus: null, step: null })
+    expect((await owner.get<{ workflow: null }>(`${V1}/tasks/${plain.id}/workflow`)).body.workflow).toBeNull()
+    // ยังไม่ publish หรือเป็นของโปรเจกต์อื่น → VALIDATION_ERROR
+    const early = await owner.post<Err>(`${V1}/tasks`, { title: 'Too early', projectId, workflowTemplateId: templateId })
+    expect(early.status).toBe(400)
+    expect(early.body.error.code).toBe('VALIDATION_ERROR')
+    const elsewhere = await owner.post<Err>(`${V1}/tasks`, { title: 'Other project', workflowTemplateId: templateId })
+    expect(elsewhere.body.error.code).toBe('VALIDATION_ERROR')
   })
 
-  it('starts on the latest version, opens only the first step and shows who and what each step waits for', async () => {
+  it('starts the run when a task is created on a workflow with steps, on its latest version', async () => {
     await publish('Write the spec')
-    const feature = await newTask('Guest checkout')
-    const started = await mira.post<RunResult>(`${V1}/workflow-templates/${templateId}/runs`, { taskId: feature.id })
-    expect(started.status).toBe(201)
-    const run = started.body.run
+    const created = await mira.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: 'Guest checkout', projectId, status: 'ready', workflowTemplateId: templateId })
+    expect(created.status).toBe(201)
+    const feature = created.body.task
+    expect(feature.workflow).toMatchObject({
+      templateId,
+      name: 'Feature delivery',
+      version: 1,
+      runStatus: 'active',
+      step: { nodeId: 'spec', title: 'Write the spec', index: 1, total: 3, kind: 'work', round: 1, skill: 'alice-spec', evidence: ['Spec diff on the MR'] },
+    })
+    const run = (await owner.get<{ run: Workflow.WorkflowRun }>(`${V1}/workflow-runs/${feature.workflow!.runId}`)).body.run
     expect(run).toMatchObject({ status: 'active', template: { name: 'Feature delivery' }, version: { version: 1 }, task: { id: feature.id }, currentNodeId: 'spec', startedBy: { id: miraId } })
     expect(run.steps.map((s) => [s.nodeId, s.status])).toEqual([
       ['spec', 'ready'],
@@ -86,65 +97,51 @@ describe('workflow runs', () => {
     ])
     const [spec, review, build] = run.steps
     expect(spec).toMatchObject({ round: 1, assignee: { id: miraId }, skill: 'alice-spec', evidence: ['Spec diff on the MR'], nextNodeId: 'review', lockedReason: null })
-    expect(spec.task).toMatchObject({ title: 'Write the spec', status: 'ready', assignee: { id: miraId } })
-    expect(review).toMatchObject({ task: null, approvers: [{ id: miraId }], requestChangesTo: 'spec', lockedReason: 'Waiting for “Write the spec” to finish' })
-    expect(build).toMatchObject({ task: null, assignee: { id: agent.id, kind: 'agent' }, evidence: ['Commit SHA'], lockedReason: 'Waiting for “Review the spec” to finish' })
-
-    // task ของขั้นแรกเป็น subtask ของงาน และบอกว่าต้องแนบหลักฐานอะไร
-    const stepTask = (await owner.get<{ task: Contract.Task }>(`${V1}/tasks/${spec.task!.id}`)).body.task
-    expect(stepTask).toMatchObject({ parentId: feature.id, project: { id: projectId } })
-    expect(stepTask.description).toContain('Spec diff on the MR')
-
-    // ทั้งงานและ task ของขั้นหา run เดียวกันได้
-    expect((await owner.get<{ workflow: Workflow.TaskWorkflow }>(`${V1}/tasks/${feature.id}/workflow`)).body.workflow).toMatchObject({ role: 'feature', nodeId: null, run: { id: run.id } })
-    expect((await owner.get<{ workflow: Workflow.TaskWorkflow }>(`${V1}/tasks/${spec.task!.id}/workflow`)).body.workflow).toMatchObject({ role: 'step', nodeId: 'spec', run: { id: run.id } })
-    expect((await owner.get<{ workflow: null }>(`${V1}/tasks/${(await newTask('Plain task')).id}/workflow`)).body.workflow).toBeNull()
+    expect(review).toMatchObject({ approvers: [{ id: miraId }], requestChangesTo: 'spec', lockedReason: 'Waiting for “Write the spec” to finish' })
+    expect(build).toMatchObject({ assignee: { id: agent.id, kind: 'agent' }, evidence: ['Commit SHA'], lockedReason: 'Waiting for “Review the spec” to finish' })
+    expect((await owner.get<{ workflow: Workflow.TaskWorkflow }>(`${V1}/tasks/${feature.id}/workflow`)).body.workflow).toMatchObject({ run: { id: run.id } })
 
     const activity = (await owner.get<Contract.Page<Contract.ActivityEvent>>(`${V1}/tasks/${feature.id}/activity`)).body.items
     expect(activity.map((e) => [e.verb, e.actor?.displayName])).toContainEqual(['workflow.started', 'Mira Analyst'])
+    expect(activity.find((e) => e.verb === 'task.created')?.data).toMatchObject({ workflow: { templateId, version: 1 } })
   })
 
-  it('keeps a run on the version it started with after the template is republished', async () => {
-    const first = await newTask('Saved cards')
-    const pinned = (await owner.post<RunResult>(`${V1}/workflow-templates/${templateId}/runs`, { taskId: first.id })).body.run
-    expect(pinned.version.version).toBe(1)
+  it('keeps a task on the version it was created with after the template is republished', async () => {
+    const first = await newTask('Saved cards', { workflowTemplateId: templateId })
+    expect(first.workflow?.version).toBe(1)
     expect(await publish('Write and agree the spec')).toBe(2)
 
-    const after = (await owner.get<{ run: Workflow.WorkflowRun }>(`${V1}/workflow-runs/${pinned.id}`)).body.run
-    expect(after.version.version).toBe(1)
-    expect(after.steps[0].title).toBe('Write the spec')
-    expect(after.graph).toEqual(pinned.graph)
-
-    const second = await newTask('Gift cards')
-    expect((await owner.post<RunResult>(`${V1}/workflow-templates/${templateId}/runs`, { taskId: second.id })).body.run).toMatchObject({ version: { version: 2 }, steps: [{ title: 'Write and agree the spec' }, {}, {}] })
-    // เลือก version เก่าเองได้
-    const third = await newTask('Wallets')
-    expect((await owner.post<RunResult>(`${V1}/workflow-templates/${templateId}/runs`, { taskId: third.id, version: 1 })).body.run.version.version).toBe(1)
+    const after = (await owner.get<{ task: Contract.Task }>(`${V1}/tasks/${first.id}`)).body.task
+    expect(after.workflow).toMatchObject({ version: 1, step: { title: 'Write the spec' } })
+    const second = await newTask('Gift cards', { workflowTemplateId: templateId })
+    expect(second.workflow).toMatchObject({ version: 2, step: { title: 'Write and agree the spec' } })
     expect((await owner.get<{ items: Workflow.WorkflowRun[] }>(`${V1}/workflow-templates/${templateId}/runs`)).body.items.map((r) => r.task.title)).toEqual(
-      expect.arrayContaining(['Guest checkout', 'Saved cards', 'Gift cards', 'Wallets']),
+      expect.arrayContaining(['Guest checkout', 'Saved cards', 'Gift cards']),
     )
   })
 
-  it('never opens a step twice, and refuses tasks that cannot start', async () => {
-    const feature = await newTask('Retry safe')
-    const first = await owner.post<RunResult>(`${V1}/workflow-templates/${templateId}/runs`, { taskId: feature.id })
-    const retry = await owner.post<RunResult>(`${V1}/workflow-templates/${templateId}/runs`, { taskId: feature.id })
-    expect(retry.status).toBe(200)
-    expect(retry.body).toMatchObject({ created: false, run: { id: first.body.run.id } })
-    const children = (await owner.get<Contract.Page<Contract.Task>>(`${V1}/tasks?parentId=${feature.id}`)).body.items
-    expect(children).toHaveLength(1)
+  it('never changes a task’s workflow, has no start endpoint, and keeps a running task in its project', async () => {
+    const feature = await newTask('Fixed workflow', { workflowTemplateId: templateId })
+    expect((await owner.post<Err>(`${V1}/workflow-templates/${templateId}/runs`, { taskId: feature.id })).status).toBe(404)
+    expect((await owner.patch<Err>(`${V1}/tasks/${feature.id}`, { workflowTemplateId: templateId })).body.error.code).toBe('VALIDATION_ERROR')
+    const other = (await owner.post<ClientContract.ProjectResult>(`${V1}/projects`, { name: 'Elsewhere' })).body.project
+    const moved = await owner.patch<Err>(`${V1}/tasks/${feature.id}`, { projectId: other.id })
+    expect(moved.body.error.code).toBe('INVALID_STATE')
+    // งานที่ไม่มี run ย้ายได้ และยังผูก workflow เดิม
+    const plain = await newTask('Movable')
+    const after = (await owner.patch<ClientContract.TaskResult>(`${V1}/tasks/${plain.id}`, { projectId: other.id })).body.task
+    expect(after.project.id).toBe(other.id)
+    expect(after.workflow?.templateId).toBe(plain.workflow?.templateId)
 
-    // ใช้ version อื่นกับงานที่มี run แล้ว หรือใช้ task ของขั้นเป็นงานใหม่ ไม่ได้
-    expect((await owner.post<Err>(`${V1}/workflow-templates/${templateId}/runs`, { taskId: feature.id, version: 1 })).body.error.code).toBe('INVALID_STATE')
-    expect((await owner.post<Err>(`${V1}/workflow-templates/${templateId}/runs`, { taskId: children[0].id })).body.error.code).toBe('INVALID_STATE')
-
-    const done = await newTask('Already done')
-    await owner.patch(`${V1}/tasks/${done.id}`, { status: 'done' })
-    expect((await owner.post<Err>(`${V1}/workflow-templates/${templateId}/runs`, { taskId: done.id })).body.error.code).toBe('INVALID_STATE')
-    const elsewhere = (await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: 'Other project' })).body.task
-    expect((await owner.post<Err>(`${V1}/workflow-templates/${templateId}/runs`, { taskId: elsewhere.id })).body.error.code).toBe('VALIDATION_ERROR')
-    expect((await owner.post<Err>(`${V1}/workflow-templates/${templateId}/runs`, { taskId: feature.id, version: 9 })).status).toBe(404)
-    expect([401, 403]).toContain((await agentClient(app, agent).post<Err>(`${V1}/workflow-templates/${templateId}/runs`, { taskId: done.id })).status)
+    // สลับ Default แล้ว task ใหม่ใช้ตัวใหม่ ส่วน task เดิมไม่เปลี่ยน
+    await owner.put(`${V1}/projects/${projectId}/default-workflow`, { templateId })
+    const next = await newTask('Default now has steps')
+    expect(next.workflow).toMatchObject({ templateId, runStatus: 'active' })
+    expect((await owner.get<{ task: Contract.Task }>(`${V1}/tasks/${feature.id}`)).body.task.workflow?.templateId).toBe(templateId)
+    const basicTask = (await owner.get<Contract.Page<Contract.Task>>(`${V1}/tasks?projectId=${projectId}`)).body.items.find((t) => t.title === 'Plain by default')!
+    expect(basicTask.workflow?.name).toBe('Basic')
+    const basicId = (await owner.get<{ items: Workflow.WorkflowTemplateSummary[] }>(`${V1}/projects/${projectId}/workflow-templates`)).body.items.find((t) => t.name === 'Basic')!.id
+    await owner.put(`${V1}/projects/${projectId}/default-workflow`, { templateId: basicId })
   })
 
   it('leaves tasks outside a run working exactly as before', async () => {

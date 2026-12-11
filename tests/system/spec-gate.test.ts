@@ -37,8 +37,8 @@ describe('spec gate', () => {
   let templateId: string
 
   const startRun = async (title: string) => {
-    const task = (await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title, projectId, status: 'ready' })).body.task
-    return (await owner.post<{ run: Workflow.WorkflowRun }>(`${V1}/workflow-templates/${templateId}/runs`, { taskId: task.id })).body.run
+    const task = (await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title, projectId, status: 'ready', workflowTemplateId: templateId })).body.task
+    return getRun(task.workflow!.runId!)
   }
   const getRun = async (id: string) => (await owner.get<{ run: Workflow.WorkflowRun }>(`${V1}/workflow-runs/${id}`)).body.run
   const step = (run: Workflow.WorkflowRun, nodeId: string) => run.steps.find((s) => s.nodeId === nodeId)!

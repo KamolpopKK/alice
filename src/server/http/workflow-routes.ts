@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import * as z from 'zod'
 import { idSchema } from '../../shared/contracts'
-import { markLiveInput, markMergedInput, decideWorkflowStepInput, createWorkflowTemplateInput, publishWorkflowTemplateInput, saveWorkflowDraftInput, setWorkflowPublishersInput, setDefaultWorkflowInput, startWorkflowRunInput } from '../../shared/workflows'
+import { markLiveInput, markMergedInput, decideWorkflowStepInput, createWorkflowTemplateInput, publishWorkflowTemplateInput, saveWorkflowDraftInput, setWorkflowPublishersInput, setDefaultWorkflowInput } from '../../shared/workflows'
 import type { AppContext } from '../context'
 import {
   createWorkflowTemplate,
@@ -13,7 +13,7 @@ import {
   setDefaultWorkflow,
   setWorkflowPublishers,
 } from '../domain/workflows'
-import { getTaskWorkflow, getWorkflowRun, listWorkflowRuns, startWorkflowRun } from '../domain/workflow-runs'
+import { getTaskWorkflow, getWorkflowRun, listWorkflowRuns } from '../domain/workflow-runs'
 import { decideWorkflowStep } from '../domain/workflow-gate'
 import { markRunLive, markRunMerged } from '../domain/workflow-delivery'
 import { requireAuth } from './auth'
@@ -48,10 +48,6 @@ export function registerWorkflowRoutes(app: FastifyInstance, ctx: AppContext): v
   app.get('/workflow-templates/:id/runs', async (req) => {
     requireAuth(req)
     return { items: listWorkflowRuns(ctx, parse(idParam, req.params).id) }
-  })
-  app.post('/workflow-templates/:id/runs', async (req, reply) => {
-    const result = startWorkflowRun(ctx, requireAuth(req), parse(idParam, req.params).id, parse(startWorkflowRunInput, req.body))
-    return reply.status(result.created ? 201 : 200).send(result)
   })
   app.get('/workflow-runs/:id', async (req) => {
     requireAuth(req)

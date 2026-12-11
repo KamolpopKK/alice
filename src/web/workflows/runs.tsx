@@ -9,7 +9,7 @@ import { useMe } from '../auth'
 import { ActorBadge, formatDate } from '../components/ui'
 import { useCapability } from '../hooks'
 import { errorText } from '../tasks/TaskDetail'
-import { Badge, Banner, Button, FieldMessage, Icon, SelectField, Skeleton, Table, TextArea, TextField, type Tone } from '../ui'
+import { Badge, Banner, Button, FieldMessage, Icon, Skeleton, Table, TextArea, TextField, type Tone } from '../ui'
 import { SpecReview } from '../spec/SpecReview'
 import { Canvas, type Selection } from './Canvas'
 import './workflows.css'
@@ -343,51 +343,14 @@ export function WorkflowRunPage() {
   )
 }
 
-/** Task Detail section: the run this task belongs to, or a way to start one from a published template. */
+/** Task Detail section: the run this task belongs to. Tasks start their workflow when they are created. */
 export function TaskWorkflowSection({ task }: { task: Task }) {
   const enabled = useCapability('workflow-runs')
-  const qc = useQueryClient()
   const workflow = useQuery({ queryKey: ['task-workflow', task.id], queryFn: () => client.workflowRuns.forTask(task.id), enabled })
-  const canStart = enabled && workflow.data === null && !task.archivedAt && task.status !== 'done' && task.status !== 'canceled'
-  const templates = useQuery({ queryKey: ['workflow-templates', task.project.id], queryFn: () => client.workflowTemplates.list(task.project.id), enabled: canStart })
-  const [templateId, setTemplateId] = useState('')
-  const start = useMutation({
-    mutationFn: (id: string) => client.workflowRuns.start(id, { taskId: task.id }),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['task-workflow', task.id] })
-      void qc.invalidateQueries({ queryKey: ['tasks'] })
-    },
-  })
   if (!enabled || workflow.isLoading) return null
   const headingId = `task-workflow-${task.id}`
   const w = workflow.data
-  if (!w) {
-    const published = (templates.data ?? []).filter((t) => t.latestVersion)
-    if (!canStart || published.length === 0) return null
-    const chosen = templateId || published[0].id
-    return (
-      <section className="task-section" aria-labelledby={headingId}>
-        <h2 id={headingId} className="task-section-title">
-          Workflow
-        </h2>
-        <div className="wf-start">
-          <SelectField
-            label="Follow a workflow"
-            value={chosen}
-            onChange={(e) => setTemplateId(e.target.value)}
-            options={published.map((t) => ({ value: t.id, label: `${t.name} (version ${t.latestVersion!.version})` }))}
-          />
-          <Button
-            loading={start.isPending}
-            onClick={() => start.mutate(chosen)}
-          >
-            Start workflow
-          </Button>
-        </div>
-        {start.error && <FieldMessage tone="error">{errorText(start.error)}</FieldMessage>}
-      </section>
-    )
-  }
+  if (!w) return null
   const run = w.run
   const current = run.steps.find((s) => s.nodeId === run.currentNodeId)
   const mine = w.role === 'step' ? run.steps.find((s) => s.nodeId === w.nodeId) : undefined

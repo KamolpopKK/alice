@@ -63,8 +63,8 @@ describe('workspace export with workflows and Product Spec', () => {
     await owner.post(`${V1}/workflow-templates/${t.id}/publish`, { draftRevision: t.draftRevision + 1 })
     await owner.put(`${V1}/workflow-templates/${t.id}/publishers`, { actorIds: [miraId] })
 
-    const task = (await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: 'Add wallets', projectId, status: 'ready' })).body.task
-    const run = (await owner.post<{ run: Workflow.WorkflowRun }>(`${V1}/workflow-templates/${t.id}/runs`, { taskId: task.id })).body.run
+    const task = (await owner.post<ClientContract.TaskResult>(`${V1}/tasks`, { title: 'Add wallets', projectId, status: 'ready', workflowTemplateId: t.id })).body.task
+    const run = (await owner.get<{ run: Workflow.WorkflowRun }>(`${V1}/workflow-runs/${task.workflow!.runId}`)).body.run
     runId = run.id
     const snap = await owner.post<{ snapshot: { id: string } }>(`${V1}/workflow-runs/${runId}/spec-snapshots`, { mergeRequestIid: 8 })
     expect(snap.status).toBe(201)

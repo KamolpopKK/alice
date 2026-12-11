@@ -19,6 +19,7 @@ import { findProjectRow, systemProjectId } from './projects'
 import { actorCols, actorRefFrom, decodeCursor, diff, encodeCursor } from './sql'
 import { compileQuery, indexResource, matchClauses } from './search'
 import { afterTaskStatus, guardTaskStatus } from './workflow-gate'
+import { bindTaskWorkflow, decorateTaskWorkflow, hasActiveRun, startBoundRun } from './workflow-runs'
 
 export const TASK_SELECT = `SELECT t.*, p.name AS project_name, p.system_key AS project_system_key, p.archived_at AS project_archived_at,
     ${actorCols('asg', 'assignee')}, ${actorCols('cb', 'created_by')}, ${actorCols('ub', 'updated_by')}
@@ -73,7 +74,9 @@ export function toTask(db: DB, row: TaskRow): Task {
     parentId: null,
     childCount: 0,
     openBlockerCount: 0,
+    workflow: null,
   }
+  decorateTaskWorkflow(db, row, task)
   for (const decorate of TASK_DECORATORS) decorate(db, row, task)
   return task
 }
@@ -128,8 +131,18 @@ export interface TaskMutationResult {
   activityId: string | null
 }
 
-/** Inserts a task inside an existing mutation and records `task.created` (with optional source metadata). */
-export function insertTask(m: Mutation, actor: Actor, input: z.infer<typeof createTaskInput>, extraData: Record<string, unknown> = {}): string {
+/**
+ * Inserts a task inside an existing mutation and records `task.created` (with optional source metadata).
+ * The task follows `input.workflowTemplateId` or the project's Default; when that version has steps, its
+ * run starts at once. `workflowVersionId` binds a given version without starting a run.
+ */
+export function insertTask(
+  m: Mutation,
+  actor: Actor,
+  input: z.infer<typeof createTaskInput>,
+  extraData: Record<string, unknown> = {},
+  options: { workflowVersionId?: string } = {},
+): string {
   const projectId = resolveDestinationProject(m.db, m.workspaceId, input.projectId)
   if (input.assigneeId) requireActiveActor(m.db, m.workspaceId, input.assigneeId)
   if (input.parentId) requireTaskRow(m.db, m.workspaceId, input.parentId)
@@ -159,14 +172,25 @@ export function insertTask(m: Mutation, actor: Actor, input: z.infer<typeof crea
       m.now,
     )
   if (input.parentId) m.db.prepare('UPDATE tasks SET parent_id = ? WHERE id = ?').run(input.parentId, id)
+  const binding = bindTaskWorkflow(m.db, m.workspaceId, id, projectId, input.workflowTemplateId ?? null, options.workflowVersionId)
   writeLabels(m.db, id, input.labels)
   afterTaskWrite(m, id)
   m.record({
     verb: 'task.created',
     resource: { type: 'task', id },
-    data: { title: input.title, projectId, status: input.status, priority: input.priority, assigneeId: input.assigneeId ?? null, parentId: input.parentId ?? null, ...extraData },
+    data: {
+      title: input.title,
+      projectId,
+      status: input.status,
+      priority: input.priority,
+      assigneeId: input.assigneeId ?? null,
+      parentId: input.parentId ?? null,
+      workflow: binding ? { templateId: binding.templateId, version: binding.version } : null,
+      ...extraData,
+    },
     alsoInvalidate: [{ type: 'project', id: projectId }, ...(input.parentId ? [{ type: 'task', id: input.parentId }] : [])],
   })
+  if (binding && !options.workflowVersionId) startBoundRun(m, actor, id, binding)
   return id
 }
 
@@ -201,7 +225,11 @@ export function applyTaskPatch(m: Mutation, actor: Actor, row: TaskRow, patch: T
 
   // Spec Gate: ทุกช่องทางที่เปลี่ยนสถานะ task ผ่านจุดนี้
   if (changes.status) guardTaskStatus(m.db, row, patch.status!)
-  if (changes.projectId) resolveDestinationProject(m.db, m.workspaceId, patch.projectId)
+  if (changes.projectId) {
+    resolveDestinationProject(m.db, m.workspaceId, patch.projectId)
+    // workflow เป็นของโปรเจกต์: ระหว่างที่งานเดินตามขั้นอยู่ ย้ายโปรเจกต์ไม่ได้
+    if (hasActiveRun(m.db, row.id)) throw new AliceError('INVALID_STATE', 'This task is moving through its workflow; finish or cancel the workflow before moving it to another project')
+  }
   if (changes.assigneeId && patch.assigneeId) requireActiveActor(m.db, m.workspaceId, patch.assigneeId)
 
   const next = { ...current, ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) } as typeof current
