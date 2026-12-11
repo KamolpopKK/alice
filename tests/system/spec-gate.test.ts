@@ -4,7 +4,7 @@ import type * as Spec from '../../src/shared/product-spec'
 import type * as Workflow from '../../src/shared/workflows'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startApp, type RunningApp } from '../helpers/app'
-import { HttpClient, bootstrapOwner, createAgent, inviteHuman, type AgentHandle } from '../helpers/client'
+import { HttpClient, agentClient, bootstrapOwner, createAgent, inviteHuman, type AgentHandle } from '../helpers/client'
 import { startFakeGitLab, type FakeGitLab, type FakeMergeRequest } from '../helpers/gitlab'
 import { connectMcp, type McpHandle } from '../helpers/mcp'
 
@@ -238,6 +238,16 @@ describe('spec gate', () => {
     const approved = await decide(mira, run.id, { decision: 'approve', specUnchanged: { reason: 'Points follow the existing rules' } })
     expect(approved.status).toBe(201)
     expect(approved.body.decision).toMatchObject({ headSha: MAIN, specUnchangedReason: 'Points follow the existing rules' })
+  })
+
+  it('leaves review decisions to people: agents cannot decide over HTTP and MCP offers no tool for it', async () => {
+    const run = await startRun('Store credit')
+    await writerMcp.ok('complete_task', { id: run.task.id, summary: 'Spec drafted' })
+    const viaHttp = await agentClient(app, writer).post<Err>(`${V1}/workflow-runs/${run.id}/steps/review/decision`, { decision: 'approve' })
+    expect([401, 403]).toContain(viaHttp.status)
+    const tools = (await writerMcp.client.listTools()).tools.map((t) => t.name)
+    expect(tools.filter((n) => /workflow|decid|decision|approve_step/.test(n))).toEqual([])
+    expect((await getRun(run.id)).currentNodeId).toBe('review')
   })
 
   it('cancels the run with the task, refuses a stale step and lets a finished task reopen as plain work', async () => {
