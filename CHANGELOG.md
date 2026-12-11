@@ -27,10 +27,15 @@
   into place and connected by dragging, with a settings panel for who does each step, its skill, evidence
   and approvers. A list of steps adds, inserts, reorders and removes steps by keyboard. Problems that block
   publishing are listed and marked on the canvas before anyone publishes.
-- **Workflow runs.** A task can follow a published workflow from its Workflow section. The run keeps the
-  version it started on, opens the first step as a subtask assigned as the workflow says, and keeps later
-  steps locked. The Run View shows where the work is, who each step waits for, the evidence it needs and
-  where work goes next. Capability `workflow-runs`.
+- **One task through its workflow.** Every project has a Default workflow, starting as Basic (Start →
+  End), which owners and publishers can switch in the Workflows tab. A task follows the Default or the
+  workflow chosen when it is created, and keeps it. When that workflow has steps, the same task moves
+  through them: finishing a step hands the task to the next step's person, ready, and the board shows
+  "step · i/n". Request changes returns the task to the person who last held that step, with the reason
+  as a comment. Canceling the task cancels its run. Agents choose a workflow with `list_workflows` and
+  `create_task.workflowTemplateId`, see the current step in `task.workflow.step`, and finish it with
+  `complete_task`; the CLI takes `task create --workflow`. The Run View shows the history, who each step
+  waits for and the evidence it needs. Capability `workflow-runs`.
 - **Product Spec from GitLab.** A project's Spec tab shows a folder from a GitLab repository, read-only, at
   any branch, tag or commit. The workspace owner connects it with a read-only token configured on the server
   (`ALICE_GITLAB_URL`, `ALICE_GITLAB_TOKEN_<NAME>`) and chooses who may read; Alice refuses tokens that can
@@ -40,20 +45,26 @@
   confirms the merge request, its branches and exact commits; Alice records the changed spec files' paths
   and before/after fingerprints, shows the diff from GitLab, and tells whether the spec still matches the
   review (pushing only code keeps it current). Capability `spec-merge-requests`.
-- **Spec Gate.** Workflow runs move on by themselves: finishing a step opens the next, and the last step
-  finishes the work. Review steps are approved or sent back by their approvers in the Run View, never by
-  completing the task, from any client. Approving checks the latest spec revision with GitLab first; a
-  changed or unverifiable spec keeps the gate closed. When the spec changes after approval, the review opens
-  again and later steps wait, keeping their work. Disconnecting the spec keeps the gate closed for runs that
+- **Spec Gate.** Review steps are approved or sent back by their approvers on the task page or the Run
+  View, never by completing the task, from any client. Approving checks the latest spec revision with
+  GitLab first; a changed or unverifiable spec keeps the gate closed. When the spec changes after approval,
+  the task goes back to the review and, once approved again, returns to whoever held the later step. Disconnecting the spec keeps the gate closed for runs that
   were under it until the spec is connected again. Capability `spec-gate`.
 - **Verify and delivery.** Verify is approved against a code commit GitLab confirms, and can send work back
   to Implement. Bug fixes can approve the spec as it is with a reason, without a merge request. Runs record
   Merged (confirmed by GitLab) apart from Live (confirmed by a person). Capability `workflow-delivery`.
-- **Workspace export includes workflows and Product Spec.** `alice-server export` now writes format v4
-  with project members, milestones, workflow templates (draft, published versions and publishers),
-  workflow runs with their steps, approval decisions and linked spec revisions, and each project's
-  Product Spec link and readers. The GitLab token is never exported; only the credential's name is.
+- **Workspace export includes workflows and Product Spec.** `alice-server export` now writes format v5
+  with project members, milestones, each project's Default workflow, the workflow version each task
+  follows, workflow templates (draft, published versions and publishers), workflow runs with their steps
+  and who last held each, approval decisions and linked spec revisions, and each project's Product Spec
+  link and readers. The GitLab token is never exported; only the credential's name is.
   Project start and target dates are now exported too.
+
+### Upgrading
+
+- **Back up before upgrading.** The upgrade binds every existing task to its project's Default (Basic) and
+  moves workflow runs from earlier builds onto their own task, archiving the step subtasks. Take a backup
+  first (`alice-server backup`, or Alice Desktop's automatic pre-migration backup).
 
 ### Fixed
 

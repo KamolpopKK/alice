@@ -208,16 +208,23 @@ published. These routes exist only under `/client/v1`.
     missing node answers `VALIDATION_ERROR`.
 - **Creating.** `POST /projects/:id/workflow-templates` takes `{ name, description? }` and starts the draft as
   Start → Step 1 → End at draft revision 1. Archived projects answer `INVALID_STATE`.
-- **Reading.** `GET /workflow-templates/:id` returns the draft graph, `draftRevision`, `issues`, `publishers`,
-  `canPublish` and `versions` (newest first). `hasUnpublishedChanges` is true when the draft differs from the
-  latest version. `GET /projects/:id/workflow-templates` lists summaries.
+- **Reading.** `GET /workflow-templates/:id` returns the draft graph, `draftRevision`, `issues`, `publishers`
+  and `versions` (newest first). `GET /projects/:id/workflow-templates` lists summaries. Every summary has
+  `hasUnpublishedChanges` (the draft differs from the latest version), `isDefault`, `hasSteps` (the latest
+  version has at least one step) and `canPublish` (the signed-in person may publish it).
+- **Default.** Every project has a Default workflow: new projects, and projects from before the upgrade,
+  start with **Basic** (Start → End, published by the system), so their tasks behave as plain tasks.
+  `PUT /projects/:id/default-workflow` takes `{ templateId }` of a published template of that project
+  (`VALIDATION_ERROR` otherwise) and answers `{ project }`; `project.defaultWorkflowTemplateId` names it.
+  Only the workspace owner and the template's publishers switch it (`FORBIDDEN`). Switching affects only
+  tasks created afterwards.
 - **Saving the draft.** `PUT /workflow-templates/:id/draft` takes `{ baseRevision, name?, description?, graph? }`.
   - `baseRevision` must be the draft revision you loaded. If someone saved in between, the answer is
     `409 CONFLICT` with `details.draftRevision`; reload before saving again.
   - A save that changes something increases the revision by one. A save that changes nothing keeps it.
   - A draft may be incomplete; `issues` says what still blocks publishing.
 - **Issues.** Publishing needs a graph that:
-  - has exactly one Start and one End and at least one step;
+  - has exactly one Start and one End (a workflow with no steps, Start → End, is valid);
   - follows one main path from Start to End, where each node leads to exactly one next node, nothing leads
     into Start or out of End, and the path does not loop;
   - reaches every node from Start;
