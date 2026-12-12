@@ -79,7 +79,8 @@ export function Relations({ task }: { task: Task }) {
       )}
       <h3 className="small">Subtasks</h3>
       <ul className="plain-list">
-        {r?.children.map((c) => <RefItem key={c.id} task={c} />)}
+        {/* ซ่อน subtask ที่ archive แล้ว (เช่น step task จาก workflow แบบเก่า) เว้นแต่ task นี้เองถูก archive */}
+        {r?.children.filter((c) => disabled || c.archivedAt === null).map((c) => <RefItem key={c.id} task={c} />)}
       </ul>
       {!disabled && (
         <Link className="small" to={`/tasks/new?parentId=${task.id}&projectId=${task.project.id}`}>
