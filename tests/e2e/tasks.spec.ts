@@ -87,6 +87,22 @@ test('decompose work and add blockers from task detail', async ({ app, owner, pa
   await expect(page.getByText('Blocked by 1')).toBeVisible()
 })
 
+test('archived subtasks are hidden from their parent but listed on an archived parent', async ({ app, owner, page }) => {
+  const epic = (await owner.post<ClientContract.TaskResult>('/api/tasks', { title: 'Search epic' })).body.task
+  await owner.post<ClientContract.TaskResult>('/api/tasks', { title: 'Index documents', parentId: epic.id })
+  const old = (await owner.post<ClientContract.TaskResult>('/api/tasks', { title: 'Old ranking spike', parentId: epic.id })).body.task
+  await owner.post(`/api/tasks/${old.id}/archive`, {})
+  await signIn(page, app)
+  await page.goto(`${app.url}/tasks/${epic.id}`)
+  const rel = page.getByRole('region', { name: 'Relationships' })
+  await expect(rel.getByRole('link', { name: 'Index documents' })).toBeVisible()
+  await expect(rel.getByRole('link', { name: 'Old ranking spike' })).toHaveCount(0)
+
+  await owner.post(`/api/tasks/${epic.id}/archive`, {})
+  await page.reload()
+  await expect(rel.getByRole('link', { name: 'Old ranking spike' })).toBeVisible()
+})
+
 test('task detail fields share one control size, Alice icons and a muted empty due date', async ({ app, owner, page }) => {
   const task = (await owner.post<ClientContract.TaskResult>('/api/tasks', { title: 'Align form controls' })).body.task as { id: string }
   await signIn(page, app)
